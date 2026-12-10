@@ -1,0 +1,18 @@
+config_version=5
+
+[application]
+
+config/name="droneSim"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7")
+
+[display]
+
+; Lowest latency: present frames as soon as they are done (may tear).
+; 1 = vsync on, 3 = mailbox (no tearing, still low latency where supported).
+window/vsync/vsync_mode=0
+
+[rendering]
+
+; One frame less queued in front of the display than the default of 3.
+rendering_device/vsync/swapchain_image_count=2

@@ -1,0 +1,13 @@
+[package]
+name = "dronesim-godot"
+description = "Godot 4 GDExtension exposing the dronesim flight model"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+dronesim-core = { path = "../core" }
+dronesim-runtime = { path = "../runtime" }
+godot = "0.5"

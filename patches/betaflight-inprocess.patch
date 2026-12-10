@@ -1,0 +1,252 @@
+diff --git a/src/platform/SIMULATOR/sitl.c b/src/platform/SIMULATOR/sitl.c
+index e781f83..47d9831 100644
+--- a/src/platform/SIMULATOR/sitl.c
++++ b/src/platform/SIMULATOR/sitl.c
+@@ -114,6 +114,43 @@ static char simulator_ip[32] = "127.0.0.1";
+ 
+ static const char *configFilePath = NULL;
+ 
++#ifndef SITL_INPROCESS
++#define INPROC_QUIET false
++#else
++#define INPROC_QUIET true
++
++// In-process build: the firmware is a library stepped by a host simulator.
++// There are no UDP links and no wall clock. The host hands over sensor data
++// and RC channels, lets the firmware's clock run for exactly one simulation
++// step, and reads back the motor outputs. See bfsimInit() / bfsimStep().
++#include <setjmp.h>
++#include "common/printf_serial.h"
++#include "fc/init.h"
++#include "scheduler/scheduler.h"
++
++#define BFSIM_OK     0
++#define BFSIM_REBOOT 1  // firmware asked to reboot (e.g. after saving settings)
++#define BFSIM_FAILED 2
++
++static uint64_t inprocTimeUs = 0;       // the firmware's clock, in microseconds
++static uint64_t inprocStepEndUs = 0;
++static bool inprocRunning = false;
++static jmp_buf inprocExit;
++static int inprocExitCode;
++static char inprocEepromPath[1024] = EEPROM_FILENAME;
++#undef EEPROM_FILENAME
++#define EEPROM_FILENAME inprocEepromPath
++
++// A reboot or fatal error can't take the host process down with it: unwind
++// to the host's call instead and report what happened.
++static void inprocLeave(int code) __attribute__((noreturn));
++static void inprocLeave(int code)
++{
++    inprocExitCode = code;
++    longjmp(inprocExit, 1);
++}
++#endif
++
+ // GPX track logging for post-flight visualisation (enabled with --gpx)
+ static FILE *gpxTrackFile = NULL;
+ static bool gpxHeaderWritten = false;
+@@ -294,6 +331,7 @@ static void updateState(const fdm_packet* pkt)
+     static uint64_t last_realtime = 0; // in uS
+ 
+     const uint64_t realtime_now = micros64_real();
++#ifndef SITL_INPROCESS
+     if (!last_realtime || realtime_now > last_realtime + 500*1e3) { // 500ms timeout
+         last_timestamp = pkt->timestamp;
+         last_realtime = realtime_now;
+@@ -302,6 +340,7 @@ static void updateState(const fdm_packet* pkt)
+         sendMotorUpdate();
+         return;
+     }
++#endif
+ 
+     const double deltaSim = pkt->timestamp - last_timestamp;  // in seconds
+     if (deltaSim < 0) { // don't use old packet
+@@ -482,7 +521,8 @@ static void updateState(const fdm_packet* pkt)
+ 
+     // Periodic status (about 1 Hz)
+     static uint64_t lastDebugTimeUs = 0;
+-    if (realtime_now - lastDebugTimeUs >= 1000000) {
++    // In-process the host reports status; keep its console quiet.
++    if (!INPROC_QUIET && realtime_now - lastDebugTimeUs >= 1000000) {
+         lastDebugTimeUs = realtime_now;
+ 
+         const armingDisableFlags_e flags = getArmingDisableFlags();
+@@ -510,7 +550,9 @@ static void updateState(const fdm_packet* pkt)
+ #endif
+     }
+ 
++#ifndef SITL_INPROCESS
+     pthread_mutex_unlock(&updateLock); // can send PWM output now
++#endif
+ 
+ #if ENABLE_SIMULATOR_GYROPID_SYNC
+     pthread_mutex_unlock(&mainLoopLock); // can run main loop
+@@ -606,6 +648,10 @@ void systemInit(void)
+         exit(1);
+     }
+ 
++#ifdef SITL_INPROCESS
++    return; // no UDP links: the host calls bfsimStep() directly
++#endif
++
+     ret = udpInit(&pwmLink, simulator_ip, PORT_PWM, false);
+     printf("[SITL] init PwmOut UDP link to gazebo %s:%d...%d\n", simulator_ip, PORT_PWM, ret);
+ 
+@@ -636,6 +682,9 @@ void systemReset(void)
+     printf("[system]Reset!\n");
+     workerRunning = false;
+     pthread_join(tcpWorker, NULL);
++#ifdef SITL_INPROCESS
++    inprocLeave(BFSIM_REBOOT);
++#endif
+     pthread_join(udpWorker, NULL);
+     exit(0);
+ }
+@@ -646,6 +695,9 @@ void systemResetToBootloader(bootloaderRequestType_e requestType)
+     printf("[system]ResetToBootloader!\n");
+     workerRunning = false;
+     pthread_join(tcpWorker, NULL);
++#ifdef SITL_INPROCESS
++    inprocLeave(BFSIM_REBOOT);
++#endif
+     pthread_join(udpWorker, NULL);
+     exit(0);
+ }
+@@ -658,6 +710,9 @@ void timerInit(void)
+ void failureMode(failureMode_e mode)
+ {
+     printf("[failureMode]!!! %d\n", mode);
++#ifdef SITL_INPROCESS
++    inprocLeave(BFSIM_FAILED);
++#endif
+     while (1);
+ }
+ 
+@@ -692,6 +747,12 @@ uint64_t millis64_real(void)
+ 
+ uint64_t micros64(void)
+ {
++#ifdef SITL_INPROCESS
++    // Every reading moves the clock on by a microsecond, as if the read
++    // itself took time. Code that spins until a deadline therefore makes
++    // progress, and the result stays fully deterministic.
++    return inprocTimeUs++;
++#endif
+     static uint64_t last = 0;
+     static uint64_t out = 0;
+     uint64_t now = nanos64_real();
+@@ -704,6 +765,9 @@ uint64_t micros64(void)
+ 
+ uint64_t millis64(void)
+ {
++#ifdef SITL_INPROCESS
++    return inprocTimeUs / 1000;
++#endif
+     static uint64_t last = 0;
+     static uint64_t out = 0;
+     uint64_t now = nanos64_real();
+@@ -759,6 +823,10 @@ static void microsleep(uint32_t usec)
+ 
+ void delayMicroseconds(uint32_t us)
+ {
++#ifdef SITL_INPROCESS
++    inprocTimeUs += us; // waiting is just letting the clock run
++    return;
++#endif
+     microsleep(us / simRate);
+ }
+ 
+@@ -769,6 +837,10 @@ void delayMicroseconds_real(uint32_t us)
+ 
+ void delay(uint32_t ms)
+ {
++#ifdef SITL_INPROCESS
++    inprocTimeUs += (uint64_t)ms * 1000;
++    return;
++#endif
+     uint64_t start = millis64();
+ 
+     while ((millis64() - start) < ms) {
+@@ -848,6 +920,9 @@ static void pwmCompleteMotorUpdate(void)
+         pwmPkt.motor_speed[i] = motorsPwm[i] / outScale;
+     }
+ 
++#ifdef SITL_INPROCESS
++    return; // the host reads pwmPkt directly
++#endif
+     // get one "fdm_packet" can only send one "servo_packet"!!
+     if (pthread_mutex_trylock(&updateLock) != 0) return;
+     udpSend(&pwmLink, &pwmPkt, sizeof(servo_packet));
+@@ -1049,3 +1124,71 @@ void uartPinConfigure(const serialPinConfig_t *pSerialPinConfig)
+ {
+     UNUSED(pSerialPinConfig);
+ }
++
++#ifdef SITL_INPROCESS
++#define BFSIM_API __attribute__((visibility("default")))
++
++// Boot the firmware. `eepromPath` is the file holding its saved settings
++// (created with defaults if missing). Call once per loaded copy of the library.
++BFSIM_API int bfsimInit(const char *eepromPath)
++{
++    (void)sendMotorUpdate; // only the UDP build uses it
++    strncpy(inprocEepromPath, eepromPath, sizeof(inprocEepromPath) - 1);
++    if (setjmp(inprocExit)) {
++        return inprocExitCode;
++    }
++#if SERIAL_PORT_COUNT > 0
++    printfSerialInit();
++#endif
++    systemInit();
++    initPhase1();
++    initPhase2();
++    initPhase3();
++    inprocStepEndUs = inprocTimeUs;
++    inprocRunning = true;
++    return BFSIM_OK;
++}
++
++// Stop the firmware and its helper thread (which serves the configurator's
++// TCP port). The library can be unloaded afterwards.
++BFSIM_API void bfsimShutdown(void)
++{
++    if (inprocRunning) {
++        inprocRunning = false;
++        workerRunning = false;
++        pthread_join(tcpWorker, NULL);
++    }
++}
++
++// Run the firmware for `stepUs` microseconds of its own clock.
++//   fdm:    sensor data, as the UDP state packet would carry it
++//   rc:     SIMULATOR_MAX_RC_CHANNELS channel values in microseconds, or NULL for no new RC frame
++//   motors: receives the four motor outputs, 0..1
++// Returns BFSIM_OK, or why the firmware stopped; once stopped it stays stopped.
++BFSIM_API int bfsimStep(const fdm_packet *fdm, const uint16_t *rc, uint32_t stepUs, float motors[4])
++{
++    if (!inprocRunning) {
++        return BFSIM_FAILED;
++    }
++    if (setjmp(inprocExit)) {
++        inprocRunning = false;
++        return inprocExitCode;
++    }
++    if (rc) {
++        rxUpdateUdpChannels(rc, SIMULATOR_MAX_RC_CHANNELS);
++    }
++    updateState(fdm);
++
++    // An absolute schedule, so step boundaries never drift against the
++    // firmware's own loop timing.
++    inprocStepEndUs += stepUs;
++    while (inprocTimeUs < inprocStepEndUs) {
++        scheduler();
++    }
++
++    for (int i = 0; i < 4; i++) {
++        motors[i] = pwmPkt.motor_speed[i];
++    }
++    return BFSIM_OK;
++}
++#endif

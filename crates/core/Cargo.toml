@@ -1,0 +1,9 @@
+[package]
+name = "dronesim-core"
+description = "Engine-independent FPV quadcopter flight model"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+parry3d = "0.31.1"

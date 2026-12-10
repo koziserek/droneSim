@@ -1,0 +1,211 @@
+# droneSim
+
+FPV drone simulator with a Rust core and a Godot 4 front end, built around a
+low-latency control loop and real Betaflight firmware.
+
+## How the loop works
+
+```text
+radio / gamepad ──evdev thread──▶ InputHub ──▶ sim thread, 1 kHz ──▶ Snapshot ──▶ Godot frame
+                                               (flight controller + physics)
+```
+
+- **Sticks** are read straight from the kernel (Linux evdev) on their own
+  thread, woken by each USB report. They never wait for a rendered frame.
+- **The sim** runs at a fixed 1 kHz on a dedicated thread against the wall
+  clock, sampling the newest stick values right before each step.
+- **Rendering** only draws: each frame takes the newest state and coasts it
+  forward over the fraction of a millisecond since it was computed. V-sync is
+  off and the swapchain is kept short.
+
+## Flight model
+
+All in `crates/core/src/dynamics.rs`, with parameters in `params.rs`.
+
+- **Battery:** open-circuit voltage falls as charge is used, and terminal
+  voltage sags with current through the pack's internal resistance.
+- **Motors and ESCs:** an ESC signal is a fraction of battery voltage. Current
+  follows from back-EMF and winding resistance, within drive and braking
+  limits; rotor speed follows from motor torque against prop load.
+- **Rotors:** thrust fades with airflow down through the disc and rises a
+  little with airflow across it; a spinning rotor moving edge-on drags;
+  reaction, spin-up and gyroscopic torques act on the frame.
+- **Own wake:** sinking at about the speed of the downwash costs thrust and
+  makes it fluctuate independently per rotor (propwash wobble). This part is
+  an empirical approximation, not derived from fluid dynamics.
+- **Ground effect:** thrust rises within about two prop diameters of a surface.
+- **Sensors:** the gyro and accelerometer the flight controller sees carry
+  broadband noise and vibration at each rotor's turning frequency.
+- **Wind:** a steady wind can be set on the sim (not exposed in Godot yet).
+
+Random effects use a fixed seed, so flights are repeatable.
+
+The default parameters describe a generic 5" quad on 6S and are estimates, not
+fitted to a real aircraft. To see what they add up to:
+
+```sh
+cargo run --release -p dronesim-core --example characterize
+```
+
+## Loop timing and real-time priority
+
+The sim loop sleeps most of each millisecond and has to wake on time. The HUD
+shows how it is scheduled and how many steps started late.
+
+- **real-time**: the loop preempts ordinary programs and stays on time even
+  with every core busy. Used automatically when your user is allowed
+  real-time priority, which most desktops do not allow by default.
+- **short-slice**: the fallback without privileges (Linux 6.12+). On an idle or
+  moderately busy machine the loop is on time; with every core busy a few
+  percent of steps start 1-4 ms late.
+
+A late step only delays that step: the sim catches up to the wall clock, and
+drawing coasts across the gap. To get real-time priority, raise your `rtprio`
+limit and log in again. On NixOS:
+
+```nix
+security.pam.loginLimits = [
+  { domain = "yourname"; type = "-"; item = "rtprio"; value = "20"; }
+];
+```
+
+Elsewhere add `yourname - rtprio 20` to `/etc/security/limits.conf`.
+
+## Collisions
+
+Because the sim runs off Godot's thread it cannot use Godot's physics, so the
+core does its own with [Parry](https://parry.rs). The airframe is five spheres
+(one per motor, one in the middle) and every touching sphere gets an impulse at
+its contact point, so the quad rests on the ground on its own, bounces off hard
+hits and spins when it clips something off-centre.
+
+Whatever should be solid must be registered with the `Drone` node before it
+enters the scene tree: `add_ground_collider(height)`,
+`add_box_collider(transform, size)` or, for arbitrary geometry,
+`add_mesh_collider(mesh.get_faces(), transform)`. `godot/main.gd` does this for
+every mesh in the map, see below. Geometry is static: it cannot be changed once
+the sim is running. Water is not solid; a quad that goes in sinks to the bottom.
+
+## Maps
+
+A map is an ordinary Godot scene, made in the editor or by a script.
+`main.gd` loads one, walks its nodes and starts the drone at the node named
+`Spawn` (position and heading). Nodes named `Spawn_...` are further places to
+start from, on the number keys.
+
+- every `MeshInstance3D` becomes a collider: a box for a `BoxMesh`, otherwise
+  the mesh's triangles;
+- a node with the metadata `collision_faces` (a `PackedVector3Array` of
+  triangles) uses those instead, for simplified shapes or for things drawn
+  with a `MultiMesh`;
+- the metadata `ground_plane` adds endless level ground at that height;
+- nodes in the group `no_collision` are skipped, with their children.
+
+| Map | |
+| --- | --- |
+| `maps/valley.tscn` (default) | A lake valley late in the afternoon with a 14-gate course: forest edge, gates floating on the lake, a dive tower. Generated by `maps/valley.gd`, no asset files. |
+| `maps/citadel.tscn` | A seven-tier white city on a mountain spur, a kilometre across and 300 m tall, with farmland out to a river. Eight spawn points. See below. |
+| `maps/flat.tscn` | Level checkered ground, a slalom and a few towers. For tuning. |
+
+Choose with `godot --path godot -- --map=res://maps/citadel.tscn`.
+
+### The citadel
+
+`maps/citadel/citadel_greybox.glb` is a blockout: every house, wall and tower
+is a plain block at its real size and place. It is written by
+`maps/citadel/tools/build_citadel.py`, and `maps/citadel/design/` holds the
+plan of the city that comes with it (start with `DESIGN_BRIEF.md`).
+
+`maps/citadel.gd` dresses that model when the map loads and does not change
+it: blocks become houses with stone walls, windows, doors and tiled roofs,
+finished by what kind of building they are; walls, cliffs and streets get
+masonry and paving; the ring walls get battlements; the mountain, fields,
+streams and trees are filled in. To change the layout, edit and rerun the
+generator; the dressing follows whatever the model contains. To replace a
+block with a real building, see "How to find and replace things" in the brief.
+
+## Flight controllers
+
+Press F2 in the sim to cycle, or start with `-- --fc=betaflight` / `-- --fc=betaflight-sitl`.
+
+| | What it is | Sensor → motor delay |
+| --- | --- | --- |
+| Built-in | Simple acro rate PID in `crates/core`. No setup. | none |
+| Betaflight (in-process) | Real Betaflight, built as a library and stepped in lockstep with the physics. Deterministic. | none |
+| Betaflight SITL | Real, unmodified Betaflight as a separate process over UDP. | 1 ms |
+
+Both Betaflight options need a one-off build (git, make, gcc, python3, openssl;
+on NixOS the script fetches them itself):
+
+```sh
+scripts/build-betaflight.sh
+```
+
+It checks out a pinned Betaflight revision into `third_party/`, applies
+`patches/betaflight-inprocess.patch` and builds both variants. The patch only
+takes effect in the in-process build.
+
+Betaflight keeps its settings in `eeprom.bin` under Godot's user data folder
+(`betaflight/`). While either Betaflight option is running, Betaflight
+Configurator can connect to `tcp://127.0.0.1:5761` to change rates, PIDs and
+modes. On first run dronesim sets up arming on AUX1 and nothing else, so you
+fly Betaflight's defaults.
+
+Betaflight needs about six seconds after starting before it will arm.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `crates/core` | Flight model (rigid body, motors, drag), collision world and contact response, the `FlightController` trait and the built-in controller. Depends only on `glam` and `parry3d`. |
+| `crates/runtime` | Real-time loop, direct stick input, and the two Betaflight bridges. |
+| `crates/godot` | GDExtension exposing a `Drone` node. |
+| `godot/` | Godot project: map loading, FPV camera, HUD. Maps are in `godot/maps/`. |
+| `patches/`, `scripts/` | Betaflight patch and build script. |
+
+Coordinates follow Godot everywhere: X right, Y up, -Z forward.
+
+## Run
+
+Needs Rust and Godot 4.6 or newer. Direct stick input is Linux-only for now;
+elsewhere only the keyboard works.
+
+```sh
+cargo build
+godot --path godot                       # built-in controller
+godot --path godot -- --fc=betaflight    # real Betaflight
+godot --path godot -- --map=res://maps/flat.tscn   # another map
+```
+
+On NixOS without Godot installed: `nix shell nixpkgs#godot -c godot --path godot`.
+
+## Controls
+
+| | Gamepad (mode 2) | Radio over USB | Keyboard (no stick device) |
+| --- | --- | --- | --- |
+| Throttle | left stick Y, bottom = 0 | channel 3 | W / S |
+| Yaw | left stick X | channel 4 | A / D |
+| Pitch / roll | right stick | channels 2 / 1 | arrow keys |
+| Arm | A toggles | channel 5 high | Space toggles |
+| Reset | B | R key | R |
+
+The quad arms once the arm switch is on and throttle is below 10 %.
+F2 switches flight controller, Esc quits. On maps with several spawn points
+(the citadel) the number keys jump between them.
+
+## Test
+
+```sh
+cargo test                                            # flight model
+cargo test -p dronesim-runtime -- --ignored           # everything below
+cargo test -p dronesim-runtime --test virtual_pad -- --ignored   # stick input, needs /dev/uinput
+cargo test -p dronesim-runtime --test betaflight -- --ignored    # needs scripts/build-betaflight.sh
+cargo run --release -p dronesim-runtime --example monitor        # loop timing and stick readout
+```
+
+## Licensing note
+
+Betaflight is GPL-3.0. `patches/betaflight-inprocess.patch` is a modification
+of Betaflight and is under the same licence. Loading the in-process library
+makes Betaflight part of the running program, so a build of dronesim
+distributed together with it has to be GPL-3.0 compatible.
