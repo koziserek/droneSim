@@ -165,19 +165,56 @@ Betaflight needs about six seconds after starting before it will arm.
 
 Coordinates follow Godot everywhere: X right, Y up, -Z forward.
 
-## Run
+## Build and run
 
-Needs Rust and Godot 4.6 or newer. Direct stick input is Linux-only for now;
-elsewhere only the keyboard works.
+You need git, Rust (any recent stable, via [rustup](https://rustup.rs)) and
+Godot 4.6 or newer, the standard build (not .NET). Checked with Rust 1.99 and
+Godot 4.7.2 on Linux.
 
 ```sh
+git clone https://github.com/koziserek/droneSim.git
+cd droneSim
+
+# Build the flight core and the Godot extension
 cargo build
-godot --path godot                       # built-in controller
-godot --path godot -- --fc=betaflight    # real Betaflight
-godot --path godot -- --map=res://maps/flat.tscn   # another map
+
+# One-off: let Godot import the citadel model
+godot --headless --path godot --import
+
+# Fly
+godot --path godot                                        # valley (default)
+godot --path godot -- --map=res://maps/citadel.tscn       # citadel
+godot --path godot -- --map=res://maps/flat.tscn          # flat test field
 ```
 
-On NixOS without Godot installed: `nix shell nixpkgs#godot -c godot --path godot`.
+On NixOS without Godot installed, prefix the `godot` commands with
+`nix shell nixpkgs#godot -c`.
+
+### Real Betaflight (optional)
+
+Needs make, gcc, python3 and openssl; on NixOS the script fetches them itself.
+The first build takes a few minutes.
+
+```sh
+scripts/build-betaflight.sh
+godot --path godot -- --fc=betaflight
+```
+
+Without this the sim flies with the built-in controller. See "Flight
+controllers" above.
+
+### Stick input
+
+On Linux the sim reads a gamepad or USB radio directly, which needs read
+access to `/dev/input`. If the HUD says "keyboard" with a stick plugged in, add
+yourself to the `input` group and log in again:
+
+```sh
+sudo usermod -aG input $USER
+```
+
+On NixOS, add `"input"` to your user's `extraGroups` instead. On other systems
+only the keyboard works for now.
 
 ## Controls
 
