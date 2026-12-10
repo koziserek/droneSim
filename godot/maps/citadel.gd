@@ -11,6 +11,8 @@ extends Node3D
 ## For the drone, the blocks themselves stay the colliders (hidden), and the
 ## roofs added on top of them are solid too.
 
+const Kit := preload("res://maps/course_kit.gd")
+
 const STEP := 35.56
 const TIER_RADIUS := [470.0, 400.0, 335.0, 272.0, 210.0, 150.0, 88.0]
 
@@ -59,6 +61,9 @@ const KIND_COLORS := {
 	"tombs": Color(0.84, 0.84, 0.87), "rural": Color(0.80, 0.72, 0.60), "ramps": Color(0.70, 0.64, 0.52),
 }
 
+## Add the race lap (start arch and gates). On in `citadel_race.tscn`.
+@export var race_course := false
+
 @onready var model: Node3D = $Model
 
 var _noise_tex: NoiseTexture2D
@@ -90,6 +95,8 @@ func _ready() -> void:
 	_build_tower_top()
 
 	_build_trees()
+	if race_course:
+		_build_course()
 	# The model's own "Spawn_..." nodes are the places to start from.
 
 
@@ -952,3 +959,74 @@ func _build_trees() -> void:
 			inst.multimesh = mm
 			inst.visibility_range_end = 6000.0
 			group.add_child(inst)
+
+
+# --- Race course -------------------------------------------------------------
+
+## A point on a tier: `bearing` in degrees from east, positive to the north
+## (as in the design brief), `radius` from the city's centre, on floor `y`.
+static func _on_ring(bearing: float, radius: float, y: float) -> Vector3:
+	var b := deg_to_rad(bearing)
+	return Vector3(radius * cos(b), y, -radius * sin(b))
+
+
+## Direction of travel along a tier's street at `bearing`, going round the
+## city from north to west to south.
+static func _along_ring(bearing: float) -> Vector2:
+	var b := deg_to_rad(bearing)
+	return Vector2(-sin(b), -cos(b))
+
+
+## One lap, from the top of the city to the bottom and back up through it:
+## along the keel and off its tip, down to the road and in at the main gate,
+## north round tier 1, up over a wall to the next street five times, round the west
+## side, into the keel tunnel on tier 6, up the sloping tunnel into the
+## citadel court, round the white tower and out along the keel again.
+##
+## Each entry is [kind, where it stands, direction of flight (x, z)].
+## The start is just ahead of spawn point 2.
+func _build_course() -> void:
+	var t1 := 0.0
+	var t3 := STEP * 2.0
+	var t6 := STEP * 5.0
+	var t7 := STEP * 6.0
+	var layout := [
+		["arch", Vector3(360.0, t7, 0.0), Vector2(1, 0)],
+		["gate", Vector3(488.0, t1, 0.0), Vector2(-1, 0)],
+		["gate", _on_ring(22.0, 429.0, t1), _along_ring(22.0)],
+		["gate", _on_ring(48.0, 429.0, t1), _along_ring(48.0)],
+		["gate", _on_ring(82.0, 364.0, STEP), _along_ring(82.0)],
+		["gate", _on_ring(95.0, 301.0, t3), _along_ring(95.0)],
+		["gate", _on_ring(112.0, 239.0, STEP * 3.0), _along_ring(112.0)],
+		["gate", _on_ring(135.0, 179.0, STEP * 4.0), _along_ring(135.0)],
+		["gate", _on_ring(-140.0, 117.0, t6), _along_ring(-140.0)],
+		["gate", _on_ring(-75.0, 117.0, t6), _along_ring(-75.0)],
+		# The south mouth of the keel tunnel.
+		["gate", Vector3(116.0, t6, 46.0), Vector2(0, -1)],
+		# Where the sloping tunnel comes up into the court.
+		["high", Vector3(46.0, t7, 0.0), Vector2(-1, 0)],
+		# Behind the tower.
+		["gate", Vector3(-77.0, t7, 0.0), Vector2(0, 1)],
+	]
+	var course := Node3D.new()
+	course.name = "Course"
+	add_child(course)
+	var number := 0
+	for i in layout.size():
+		var kind: String = layout[i][0]
+		var at: Vector3 = layout[i][1]
+		var dir: Vector2 = layout[i][2]
+		var piece := Node3D.new()
+		piece.position = at
+		piece.rotation.y = atan2(dir.x, dir.y)
+		course.add_child(piece)
+		var color := Kit.lap_color(float(i) / layout.size())
+		match kind:
+			"arch":
+				Kit.arch(piece, 7.0, 4.5)
+			"gate":
+				number += 1
+				Kit.gate(piece, color, 0.0, number, 5.0, 4.0)
+			"high":
+				number += 1
+				Kit.gate(piece, color, 4.0, number, 5.0, 4.0)

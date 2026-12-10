@@ -7,6 +7,8 @@ extends Node3D
 ## collider for every mesh (see `_register_colliders` there), and starts the
 ## drone at the node named "Spawn".
 
+const Kit := preload("res://maps/course_kit.gd")
+
 const WATER_LEVEL := -2.0
 const HALF_SIZE := 3000.0
 ## Terrain squares per side. They are about 1.5 m near the field and grow
@@ -79,9 +81,7 @@ func _init() -> void:
 
 func _ready() -> void:
 	_noise_tex = _noise_texture(0.012, false)
-	_dark_mat = StandardMaterial3D.new()
-	_dark_mat.albedo_color = Color(0.045, 0.047, 0.055)
-	_dark_mat.roughness = 0.6
+	_dark_mat = Kit.dark()
 
 	_build_sky_and_light()
 	_build_terrain()
@@ -302,42 +302,19 @@ func _build_water() -> void:
 # --- Course -----------------------------------------------------------------
 
 func _course_color(t: float) -> Color:
-	# Cyan at the start, through blue and magenta to orange at the end of the lap.
-	return Color.from_hsv(fposmod(0.52 + 0.56 * t, 1.0), 0.9, 1.0)
+	return Kit.lap_color(t)
 
 
 func _glow_mat(color: Color, energy := 4.0) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.emission_enabled = true
-	mat.emission = color
-	mat.emission_energy_multiplier = energy
-	return mat
+	return Kit.glow(color, energy)
 
 
-## Bright paint that keeps its colour in shadow, as lit race gates do.
 func _paint_mat(color: Color) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color.darkened(0.25)
-	mat.roughness = 0.55
-	mat.emission_enabled = true
-	mat.emission = color
-	mat.emission_energy_multiplier = 0.55
-	return mat
+	return Kit.paint(color)
 
 
 func _box(parent: Node3D, center: Vector3, size: Vector3, mat: Material, solid := true) -> MeshInstance3D:
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	var inst := MeshInstance3D.new()
-	inst.mesh = mesh
-	inst.position = center
-	inst.material_override = mat
-	if not solid:
-		inst.add_to_group("no_collision")
-		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(inst)
-	return inst
+	return Kit.box(parent, center, size, mat, solid)
 
 
 ## The racing line as points every few metres, and where each course element
@@ -397,49 +374,15 @@ func _build_course() -> PackedVector3Array:
 
 ## A gate with a 3 m by 2.4 m opening, `lift` metres off the ground.
 func _add_gate(piece: Node3D, color: Color, lift: float, number: int) -> void:
-	const W := 3.0
-	const H := 2.4
-	const T := 0.3
-	var paint := _paint_mat(color)
-	var led := _glow_mat(color.lerp(Color.WHITE, 0.3), 3.2)
-	for side in [-1.0, 1.0]:
-		var x: float = side * (W + T) * 0.5
-		_box(piece, Vector3(x, lift + (H + T) * 0.5, 0.0), Vector3(T, H + T, T), paint)
-		_box(piece, Vector3(x, lift + H * 0.5, 0.0), Vector3(0.05, H, T + 0.02), led, false)
-		if lift > 0.0:
-			_box(piece, Vector3(x, lift * 0.5, 0.0), Vector3(0.14, lift, 0.14), _dark_mat)
-		# A foot, so the gate does not look like it would fall over.
-		_box(piece, Vector3(x, 0.04, 0.0), Vector3(T + 0.1, 0.08, 1.5), _dark_mat)
-	_box(piece, Vector3(0.0, lift + H + T * 0.5, 0.0), Vector3(W, T, T), paint)
-	_box(piece, Vector3(0.0, lift + H + T * 0.5, 0.0), Vector3(W, 0.05, T + 0.02), led, false)
-	if lift > 0.0:
-		_box(piece, Vector3(0.0, lift - T * 0.5, 0.0), Vector3(W + 2.0 * T, T, T), paint)
-		_box(piece, Vector3(0.0, lift - T * 0.5, 0.0), Vector3(W, 0.05, T + 0.02), led, false)
-	_add_number(piece, number, Vector3(0.0, lift + H + T + 0.7, 0.0), color)
-	_add_lamp(piece, Vector3(0.0, lift + H * 0.5, 0.0), color)
+	Kit.gate(piece, color, lift, number)
 
 
 func _add_number(piece: Node3D, number: int, at: Vector3, color: Color) -> void:
-	var label := Label3D.new()
-	label.text = str(number)
-	label.font_size = 160
-	label.pixel_size = 0.0065
-	label.outline_size = 30
-	label.modulate = color.lightened(0.5)
-	label.outline_modulate = Color(0.02, 0.02, 0.03)
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.position = at
-	piece.add_child(label)
+	Kit.add_number(piece, number, at, color)
 
 
 func _add_lamp(piece: Node3D, at: Vector3, color: Color) -> void:
-	var lamp := OmniLight3D.new()
-	lamp.position = at
-	lamp.light_color = color
-	lamp.light_energy = 3.0
-	lamp.omni_range = 9.0
-	lamp.omni_attenuation = 1.4
-	piece.add_child(lamp)
+	Kit.add_lamp(piece, at, color)
 
 
 func _add_pontoon(piece: Node3D) -> void:
@@ -451,27 +394,7 @@ func _add_pontoon(piece: Node3D) -> void:
 
 
 func _add_arch(piece: Node3D) -> void:
-	const W := 6.0
-	const H := 3.2
-	const T := 0.3
-	var white := _glow_mat(Color(1.0, 0.95, 0.85), 3.0)
-	for side in [-1.0, 1.0]:
-		var x: float = side * (W + T) * 0.5
-		_box(piece, Vector3(x, (H + 0.9) * 0.5, 0.0), Vector3(T, H + 0.9, T), _dark_mat)
-		_box(piece, Vector3(x, H * 0.5, 0.0), Vector3(0.08, H, T + 0.02), white, false)
-		_box(piece, Vector3(x, 0.05, 0.0), Vector3(T + 0.15, 0.1, 1.8), _dark_mat)
-	# Chequered banner across the top.
-	var checks := Image.create(48, 4, false, Image.FORMAT_RGB8)
-	for y in 4:
-		for x in 48:
-			checks.set_pixel(x, y, Color(0.95, 0.95, 0.95) if (x + y) % 2 == 0 else Color(0.03, 0.03, 0.03))
-	var banner_mat := StandardMaterial3D.new()
-	banner_mat.albedo_texture = ImageTexture.create_from_image(checks)
-	banner_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	banner_mat.roughness = 0.7
-	_box(piece, Vector3(0.0, H + 0.45, 0.0), Vector3(W, 0.9, T * 0.6), banner_mat)
-	_box(piece, Vector3(0.0, H - 0.04, 0.0), Vector3(W, 0.07, T + 0.02), white, false)
-	_add_lamp(piece, Vector3(0.0, H * 0.5, 0.0), Color(1.0, 0.9, 0.75))
+	Kit.arch(piece)
 
 
 ## Four posts with a level ring on top: climb over it, drop through the ring
@@ -504,22 +427,7 @@ func _add_dive_tower(piece: Node3D, color: Color, number: int) -> void:
 
 
 func _add_flag(piece: Node3D, color: Color) -> void:
-	const POLE := 5.0
-	_box(piece, Vector3(0.0, POLE * 0.5, 0.0), Vector3(0.06, POLE, 0.06), _dark_mat)
-	var cloth := PlaneMesh.new()
-	cloth.size = Vector2(0.9, 3.6)
-	cloth.subdivide_width = 8
-	cloth.subdivide_depth = 16
-	cloth.orientation = PlaneMesh.FACE_Z
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://maps/shaders/flag.gdshader")
-	mat.set_shader_parameter("tint", color)
-	var flag := MeshInstance3D.new()
-	flag.mesh = cloth
-	flag.material_override = mat
-	flag.position = Vector3(0.48, POLE - 1.85, 0.0)
-	flag.add_to_group("no_collision")
-	piece.add_child(flag)
+	Kit.flag(piece, color)
 
 
 ## A string of small lights on the ground (or floating) along the racing line.
