@@ -2,3 +2,5 @@
 godot/.godot/
 *.import
 /third_party/
+godot/fab_assets/
+godot/.godotfab/

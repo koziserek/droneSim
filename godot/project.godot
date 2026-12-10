@@ -1,3 +1,11 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
 config_version=5
 
 [application]
@@ -8,11 +16,12 @@ config/features=PackedStringArray("4.7")
 
 [display]
 
-; Lowest latency: present frames as soon as they are done (may tear).
-; 1 = vsync on, 3 = mailbox (no tearing, still low latency where supported).
 window/vsync/vsync_mode=0
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/godotfab/plugin.cfg")
 
 [rendering]
 
-; One frame less queued in front of the display than the default of 3.
 rendering_device/vsync/swapchain_image_count=2
