@@ -498,15 +498,18 @@ func _mountain_point(t: float, a: float, crags: FastNoiseLite) -> Vector3:
 	var edge := MOUNTAIN_RADIUS * (1.0 + back * (0.25 + 0.08 * sin(4.0 * a)))
 	var x := MOUNTAIN_CENTRE.x + edge * t * cos(a)
 	var z := -(MOUNTAIN_CENTRE.y + edge * t * sin(a))
+	var cone := MOUNTAIN_HEIGHT * pow(1.0 - t, 1.3)
+	# The greybox's shape, ripples and all: what the saddle was fitted to.
 	var ring := t * 26.0
-	var h := MOUNTAIN_HEIGHT * pow(1.0 - t, 1.3) * (1.0 + 0.10 * sin(7.0 * a + ring * 0.9) + 0.05 * sin(13.0 * a - ring * 1.7)) - 1.3
+	var greybox := cone * (1.0 + 0.10 * sin(7.0 * a + ring * 0.9) + 0.05 * sin(13.0 * a - ring * 1.7))
 	var keep := smoothstep(0.80, 0.97, cos(a)) * smoothstep(0.45, 0.62, t)
-	# Spurs and gullies run down from the summit: noise that changes fast
-	# round the mountain and slowly along its slope.
-	var spur := crags.get_noise_3d(cos(a) * 2600.0, sin(a) * 2600.0, t * 900.0)
+	# Elsewhere, ridges about as wide at the summit as at the foot, so the
+	# top is one peak with shoulders and not a bundle of spires.
+	var bend := Vector2(crags.get_noise_2d(z * 0.4 + 300.0, x * 0.4), crags.get_noise_2d(x * 0.4, z * 0.4 - 700.0)) * 260.0
+	var ridge := (crags.get_noise_2d(x + bend.x, z + bend.y) + 1.0) * 0.5
 	var crag := crags.get_noise_3d(x * 3.5, z * 3.5, 500.0)
-	h *= 1.0 + (1.0 - keep) * 0.24 * spur * smoothstep(0.22, 0.75, t)
-	h += (1.0 - keep) * 70.0 * crag * sqrt(t) * (1.0 - t)
+	var wild := cone * (0.70 + 0.52 * ridge) + 60.0 * crag * sqrt(t) * (1.0 - t)
+	var h := lerpf(wild, greybox, keep) - 1.3
 	return Vector3(x, h, z)
 
 

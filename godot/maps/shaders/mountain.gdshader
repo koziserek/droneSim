@@ -28,8 +28,10 @@ void fragment() {
 	float green = (1.0 - smoothstep(60.0, 520.0, wpos.y + (n_mid - 0.5) * 300.0)) * (1.0 - smoothstep(0.25, 0.5, slope));
 	vec3 col = mix(rock, scrub, green);
 
+	// Higher up, snow holds on steeper rock.
+	float steep = mix(0.38, 0.72, smoothstep(snow_line, snow_line + 650.0, wpos.y));
 	float snow = smoothstep(snow_line - 120.0, snow_line + 160.0, wpos.y + (n_mid - 0.5) * 500.0 + (n_fine - 0.5) * 120.0)
-			* (1.0 - smoothstep(0.38, 0.62, slope + (n_fine - 0.5) * 0.15));
+			* (1.0 - smoothstep(steep, steep + 0.24, slope + (n_fine - 0.5) * 0.15));
 	col = mix(col, vec3(0.86, 0.89, 0.94), snow);
 
 	ALBEDO = col;
