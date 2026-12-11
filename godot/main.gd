@@ -10,9 +10,10 @@ extends Node3D
 ## (mode 2: left stick = throttle + yaw, right stick = pitch + roll,
 ## A = arm, B = reset; on a radio, channel 5 arms).
 ## Keyboard, used when no such device is present: W/S throttle, A/D yaw,
-## arrow keys pitch + roll, Space = arm / disarm.
-## Always: R = reset, 1-9 = jump to a spawn point, F2 = next flight
-## controller, M = sound on / off, Esc = quit.
+## arrow keys pitch + roll.
+## Always: Space = arm / disarm, R = reset, 1-9 = jump to a spawn point, F2 = next flight
+## controller, J / K = tilt the camera down / up by 5 degrees, M = sound
+## on / off, Esc = quit.
 ##
 ## Flight controllers: the built-in one, real Betaflight in-process, and real
 ## Betaflight as a separate SITL process. Start with `-- --fc=betaflight` or
@@ -21,6 +22,8 @@ extends Node3D
 
 const DEFAULT_MAP := "res://maps/valley.tscn"
 const CAMERA_TILT_DEG := 25.0
+const CAMERA_TILT_STEP_DEG := 5.0
+const CAMERA_TILT_MAX_DEG := 80.0
 const KEY_THROTTLE_RATE := 0.9
 ## Keys are all-or-nothing; keep them well inside the rate curve.
 const KEY_STICK := 0.5
@@ -36,6 +39,7 @@ var current_fc := FC_BUILTIN
 var spawns: Array[Node3D] = []
 var current_spawn := 0
 var muted := false
+var camera: Camera3D
 
 
 func _ready() -> void:
@@ -65,7 +69,7 @@ func _ready() -> void:
 		drone.transform = spawns[0].global_transform.orthonormalized()
 	add_child(drone)
 
-	var camera := Camera3D.new()
+	camera = Camera3D.new()
 	camera.position = Vector3(0.0, 0.03, -0.04)
 	camera.rotation_degrees.x = CAMERA_TILT_DEG
 	camera.fov = 95.0
@@ -125,13 +129,16 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_SPACE:
-				if not drone.has_stick_device():
-					drone.toggle_arm()
+				drone.toggle_arm()
 			KEY_R:
 				key_throttle = 0.0
 				drone.reset()
 			KEY_F2:
 				_use_fc((current_fc + 1) % FC_COUNT)
+			KEY_J:
+				_tilt_camera(-CAMERA_TILT_STEP_DEG)
+			KEY_K:
+				_tilt_camera(CAMERA_TILT_STEP_DEG)
 			KEY_M:
 				muted = not muted
 				drone.set_sound_volume(0.0 if muted else 1.0)
@@ -144,6 +151,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					key_throttle = 0.0
 					var at := spawns[number].global_transform.orthonormalized()
 					drone.respawn_at(at.origin, at.basis.get_euler().y)
+
+
+func _tilt_camera(by_deg: float) -> void:
+	camera.rotation_degrees.x = clampf(camera.rotation_degrees.x + by_deg, 0.0, CAMERA_TILT_MAX_DEG)
 
 
 func _update_hud() -> void:
@@ -170,7 +181,7 @@ func _update_hud() -> void:
 	if spawns.size() > 1:
 		device += "  |  spawn %d of %d: %s (number keys)" % [current_spawn + 1, spawns.size(), String(spawns[current_spawn].name).trim_prefix("Spawn_").replace("_", " ")]
 	var battery := drone.get_battery()
-	hud.text = "%s\nthrottle %3d%%\nspeed %5.1f km/h\naltitude %5.1f m\nbattery %4.1f V  %3.0f A  %4.0f mAh used\n\n%s  |  FC: %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps" % [
+	hud.text = "%s\nthrottle %3d%%\nspeed %5.1f km/h\naltitude %5.1f m\nbattery %4.1f V  %3.0f A  %4.0f mAh used\ncamera %d deg (J / K)\n\n%s  |  FC: %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps" % [
 		state,
 		roundi(drone.get_sticks().x * 100.0),
 		drone.get_velocity().length() * 3.6,
@@ -178,6 +189,7 @@ func _update_hud() -> void:
 		battery.x,
 		battery.y,
 		battery.z,
+		roundi(camera.rotation_degrees.x),
 		device,
 		fc,
 		loop.x,

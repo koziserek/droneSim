@@ -36,8 +36,35 @@ pub fn spawn(hub: &Arc<InputHub>) {
 enum Layout {
     /// Two self-centring sticks, mode 2: left = throttle/yaw, right = pitch/roll.
     Gamepad,
-    /// RC transmitter over USB: axes are channels in AETR order, channel 5 arms.
+    /// RC transmitter over USB: axes are channels in AETR order. Channel 5
+    /// arms, and so does the radio's first button (where OpenTX and EdgeTX
+    /// put a switch that is not on one of the axis channels).
     Radio,
+}
+
+/// Names under which RC transmitters show up as USB joysticks. They report
+/// the same button codes as a gamepad, so the buttons alone can't tell.
+const RADIO_NAMES: [&str; 9] = [
+    "opentx", "edgetx", "radiomaster", "frsky", "taranis", "jumper", "betafpv", "tbs ", "flysky",
+];
+
+fn layout_of(device: &Device) -> Layout {
+    let name = device.name().unwrap_or("").to_lowercase();
+    let pad_buttons = device
+        .supported_keys()
+        .is_some_and(|k| k.contains(KeyCode::BTN_SOUTH));
+    // Gamepads have a d-pad as a hat; radios have plain channels only.
+    let hat = device
+        .supported_absolute_axes()
+        .is_some_and(|a| a.contains(Abs::ABS_HAT0X));
+    let slider = device
+        .supported_absolute_axes()
+        .is_some_and(|a| a.contains(Abs::ABS_THROTTLE));
+    if RADIO_NAMES.iter().any(|r| name.contains(r)) || !pad_buttons || (slider && !hat) {
+        Layout::Radio
+    } else {
+        Layout::Gamepad
+    }
 }
 
 fn find_device() -> Option<Device> {
@@ -64,14 +91,14 @@ struct Axis {
 
 fn read(mut device: Device, hub: &Weak<InputHub>) {
     let name = device.name().unwrap_or("unknown device").to_owned();
-    let layout = if device
+    let layout = layout_of(&device);
+    // A radio's first button: a switch, so held down while it is on.
+    let arm_button = device
         .supported_keys()
-        .is_some_and(|k| k.contains(KeyCode::BTN_SOUTH))
-    {
-        Layout::Gamepad
-    } else {
-        Layout::Radio
-    };
+        .and_then(|k| k.iter().find(|k| JOYSTICK_BUTTONS.contains(&k.0)))
+        .filter(|_| layout == Layout::Radio);
+    let arm_button_on = arm_button
+        .is_some_and(|b| device.get_key_state().is_ok_and(|keys| keys.contains(b)));
 
     // Axes in code order, which for a radio is channel order.
     let Ok(info) = device.get_absinfo() else {
@@ -91,10 +118,15 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
         .collect();
     axes.sort_by_key(|a| a.code.0);
 
+    // Position of the radio's arm channel when last looked at.
+    let mut arm_channel = None;
     match hub.upgrade() {
         Some(hub) => {
             hub.set_device(Some(name));
-            publish(&hub, layout, &axes);
+            publish(&hub, layout, &axes, &mut arm_channel);
+            if arm_button_on {
+                hub.set_arm_switch(true);
+            }
         }
         None => return,
     }
@@ -114,6 +146,9 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
                         a.value = (raw as f32 - a.min) / a.span * 2.0 - 1.0;
                     }
                 }
+                EventSummary::Key(_, code, pressed @ (0 | 1)) if Some(code) == arm_button => {
+                    hub.set_arm_switch(pressed == 1)
+                }
                 EventSummary::Key(_, KeyCode::BTN_SOUTH, 1) if layout == Layout::Gamepad => {
                     hub.toggle_arm_switch()
                 }
@@ -123,11 +158,11 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
                 _ => {}
             }
         }
-        publish(&hub, layout, &axes);
+        publish(&hub, layout, &axes, &mut arm_channel);
     }
 }
 
-fn publish(hub: &InputHub, layout: Layout, axes: &[Axis]) {
+fn publish(hub: &InputHub, layout: Layout, axes: &[Axis], arm_channel: &mut Option<bool>) {
     let by_code = |code: Abs| {
         axes.iter()
             .find(|a| a.code == code)
@@ -145,9 +180,15 @@ fn publish(hub: &InputHub, layout: Layout, axes: &[Axis]) {
         ),
         Layout::Radio => {
             hub.set_sticks((channel(2) + 1.0) * 0.5, channel(0), channel(1), channel(3));
-            // Only meaningful if the radio has a fifth channel.
+            // Only meaningful if the radio has a fifth channel. Acts when
+            // the channel changes, not continuously, so that a radio with
+            // nothing on channel 5 can still be armed from the keyboard.
             if axes.len() > 4 {
-                hub.set_arm_switch(channel(4) > 0.0);
+                let on = channel(4) > 0.0;
+                if *arm_channel != Some(on) {
+                    *arm_channel = Some(on);
+                    hub.set_arm_switch(on);
+                }
             }
         }
     }

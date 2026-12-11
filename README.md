@@ -240,11 +240,13 @@ only the keyboard works for now.
 | Throttle | left stick Y, bottom = 0 | channel 3 | W / S |
 | Yaw | left stick X | channel 4 | A / D |
 | Pitch / roll | right stick | channels 2 / 1 | arrow keys |
-| Arm | A toggles | channel 5 high | Space toggles |
+| Arm | A toggles | channel 5 high, or the radio's first button | Space toggles |
 | Reset | B | R key | R |
 
-The quad arms once the arm switch is on and throttle is below 10 %.
-F2 switches flight controller, M turns the sound on and off, Esc quits. On maps with several spawn points
+The quad arms once the arm switch is on and throttle is below 10 %. Space
+arms and disarms with a stick device too.
+F2 switches flight controller, J and K tilt the camera down and up by 5
+degrees (it starts at 25), M turns the sound on and off, Esc quits. On maps with several spawn points
 (the citadel) the number keys jump between them.
 
 ## Test
