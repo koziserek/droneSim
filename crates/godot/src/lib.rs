@@ -8,9 +8,12 @@ use dronesim_core::glam::{Quat, Vec3};
 use dronesim_core::{DroneParams, FlightController, Sim, World};
 use dronesim_runtime::{
     spawn_device_reader, BetaflightConfig, BetaflightInProcess, BetaflightInProcessConfig,
-    BetaflightSitl, InputHub, Runtime, Snapshot,
+    BetaflightSitl, InputHub, PropSound, Runtime, Snapshot,
 };
-use godot::classes::{INode3D, Node3D};
+use godot::classes::{
+    AudioServer, AudioStreamGenerator, AudioStreamGeneratorPlayback, AudioStreamPlayer, INode3D,
+    Node3D,
+};
 use godot::prelude::*;
 
 struct DroneSimExtension;
@@ -34,8 +37,29 @@ struct Drone {
     /// Collision geometry being assembled, until the node enters the tree.
     building: Option<World>,
     world: Arc<World>,
+    sound: Option<Sound>,
     base: Base<Node3D>,
 }
+
+/// Prop sound: synthesised here each frame and queued on a Godot player.
+struct Sound {
+    synth: PropSound,
+    player: Gd<AudioStreamPlayer>,
+    playback: Gd<AudioStreamGeneratorPlayback>,
+    samples: Vec<(f32, f32)>,
+    /// Frames the player's queue holds when empty.
+    capacity: usize,
+    /// Frames to keep queued. Fewer reacts sooner to the sticks; too few and
+    /// the queue runs dry between frames, which is heard as crackle.
+    queue: usize,
+    /// Times the queue ran dry, as last counted by the player.
+    skips: i32,
+}
+
+/// Sound queued at the start, s. Grows by this much each time the queue
+/// runs dry, up to `SOUND_QUEUE_MAX`.
+const SOUND_QUEUE_STEP: f32 = 0.02;
+const SOUND_QUEUE_MAX: f32 = 0.25;
 
 #[godot_api]
 impl INode3D for Drone {
@@ -47,6 +71,7 @@ impl INode3D for Drone {
             spawn: (Vec3::ZERO, 0.0),
             building: Some(World::default()),
             world: Arc::new(World::default()),
+            sound: None,
             base,
         }
     }
@@ -60,6 +85,7 @@ impl INode3D for Drone {
         self.world = Arc::new(self.building.take().unwrap_or_default());
         spawn_device_reader(&self.hub);
         self.start(None);
+        self.sound = self.start_sound();
     }
 
     fn exit_tree(&mut self) {
@@ -79,6 +105,58 @@ impl INode3D for Drone {
             Vector3::new(s.position.x, s.position.y, s.position.z),
         );
         self.base_mut().set_global_transform(transform);
+
+        if let Some(sound) = &mut self.sound {
+            // Top up the queue with sound for the rotor speeds of this moment.
+            let available = sound.playback.get_frames_available().max(0) as usize;
+            let skips = sound.playback.get_skips();
+            if skips != sound.skips {
+                sound.skips = skips;
+                let step = sound.capacity as f32 * SOUND_QUEUE_STEP / SOUND_QUEUE_MAX;
+                sound.queue = (sound.queue + step as usize).min(sound.capacity);
+            }
+            let queued = sound.capacity.saturating_sub(available);
+            let frames = sound.queue.saturating_sub(queued).min(available);
+            sound.samples.resize(frames, (0.0, 0.0));
+            sound.synth.render(snapshot.state.rotor_speed, &mut sound.samples);
+            let buffer: PackedVector2Array = sound
+                .samples
+                .iter()
+                .map(|&(left, right)| Vector2::new(left, right))
+                .collect();
+            sound.playback.push_buffer(&buffer);
+        }
+    }
+}
+
+impl Drone {
+    /// Add a player for the prop sound. None if Godot gives no audio stream.
+    fn start_sound(&mut self) -> Option<Sound> {
+        let rate = AudioServer::singleton().get_mix_rate();
+        let mut stream = AudioStreamGenerator::new_gd();
+        stream.set_mix_rate(rate);
+        stream.set_buffer_length(SOUND_QUEUE_MAX);
+        let mut player = AudioStreamPlayer::new_alloc();
+        player.set_name("PropSound");
+        player.set_stream(&stream);
+        self.base_mut().add_child(&player);
+        player.play();
+        let playback = player
+            .get_stream_playback()?
+            .try_cast::<AudioStreamGeneratorPlayback>()
+            .ok()?;
+        let params = DroneParams::default();
+        let top_speed = params.steady_rotor_speed(1.0, params.open_circuit_voltage(0.0));
+        let capacity = playback.get_frames_available().max(0) as usize;
+        Some(Sound {
+            synth: PropSound::new(rate, top_speed),
+            player,
+            skips: playback.get_skips(),
+            playback,
+            samples: Vec::new(),
+            capacity,
+            queue: (rate * SOUND_QUEUE_STEP) as usize,
+        })
     }
 }
 
@@ -241,6 +319,23 @@ impl Drone {
     fn respawn_at(&mut self, position: Vector3, yaw: f32) {
         self.spawn = (Vec3::new(position.x, position.y, position.z), yaw);
         self.hub.request_reset_at(self.spawn.0, yaw);
+    }
+
+    /// Loudness of the prop sound: 1 is the default, 0 is silent.
+    #[func]
+    fn set_sound_volume(&mut self, volume: f32) {
+        if let Some(sound) = &mut self.sound {
+            sound.player.set_volume_linear(volume.max(0.0));
+        }
+    }
+
+    /// How much prop sound is kept queued ahead of the speakers, in
+    /// milliseconds: the delay between a rotor changing speed and hearing it.
+    #[func]
+    fn get_sound_delay_ms(&self) -> f32 {
+        self.sound.as_ref().map_or(0.0, |s| {
+            1000.0 * s.queue as f32 / AudioServer::singleton().get_mix_rate()
+        })
     }
 
     /// True while a gamepad or radio is being read directly.

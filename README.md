@@ -38,6 +38,11 @@ All in `crates/core/src/dynamics.rs`, with parameters in `params.rs`.
   broadband noise and vibration at each rotor's turning frequency.
 - **Wind:** a steady wind can be set on the sim (not exposed in Godot yet).
 
+The prop sound is synthesised from the same rotor speeds
+(`crates/runtime/src/sound.rs`): each rotor hums at its own blade-pass
+frequency, so you hear the motors work. It is a plausible sound, not an
+acoustic model.
+
 Random effects use a fixed seed, so flights are repeatable.
 
 The default parameters describe a generic 5" quad on 6S and are estimates, not
@@ -239,7 +244,7 @@ only the keyboard works for now.
 | Reset | B | R key | R |
 
 The quad arms once the arm switch is on and throttle is below 10 %.
-F2 switches flight controller, Esc quits. On maps with several spawn points
+F2 switches flight controller, M turns the sound on and off, Esc quits. On maps with several spawn points
 (the citadel) the number keys jump between them.
 
 ## Test

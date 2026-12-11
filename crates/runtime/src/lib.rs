@@ -10,6 +10,7 @@ pub mod betaflight_inprocess;
 pub mod input;
 pub mod realtime;
 pub mod sched;
+pub mod sound;
 
 #[cfg(target_os = "linux")]
 mod evdev_input;
@@ -19,6 +20,7 @@ pub use betaflight_inprocess::{BetaflightInProcess, BetaflightInProcessConfig};
 pub use input::{InputHub, PilotInput};
 pub use realtime::{LoopStats, Runtime, Snapshot};
 pub use sched::Scheduling;
+pub use sound::PropSound;
 
 use std::sync::Arc;
 

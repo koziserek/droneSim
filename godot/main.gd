@@ -12,7 +12,7 @@ extends Node3D
 ## Keyboard, used when no such device is present: W/S throttle, A/D yaw,
 ## arrow keys pitch + roll, Space = arm / disarm.
 ## Always: R = reset, 1-9 = jump to a spawn point, F2 = next flight
-## controller, Esc = quit.
+## controller, M = sound on / off, Esc = quit.
 ##
 ## Flight controllers: the built-in one, real Betaflight in-process, and real
 ## Betaflight as a separate SITL process. Start with `-- --fc=betaflight` or
@@ -35,6 +35,7 @@ var current_fc := FC_BUILTIN
 ## Places to start from: the map's "Spawn" first, then its "Spawn_..." nodes by name.
 var spawns: Array[Node3D] = []
 var current_spawn := 0
+var muted := false
 
 
 func _ready() -> void:
@@ -131,6 +132,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				drone.reset()
 			KEY_F2:
 				_use_fc((current_fc + 1) % FC_COUNT)
+			KEY_M:
+				muted = not muted
+				drone.set_sound_volume(0.0 if muted else 1.0)
 			KEY_ESCAPE:
 				get_tree().quit()
 			_:
