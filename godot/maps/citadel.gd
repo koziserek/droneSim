@@ -181,14 +181,21 @@ func _build_sky_and_light() -> void:
 
 # --- Materials ---------------------------------------------------------------
 
+## Sizes passed to `_stone_mat` are relative: the plain wall block (1.6 x 0.8)
+## comes out 0.64 x 0.32 m and a 1.5 slab 0.6 m, about what hand-laid stone
+## is. Drawn larger, the stone makes everything flying past it look big.
+const MASONRY_SCALE := 0.4
+const PAVING_SCALE := 0.4
+
+
 func _stone_mat(stone: Color, top: Color, block := Vector2(1.6, 0.8), slab := 1.5, rock := 0.0, foot := -1000.0, arcade := 0.0, band_every := 0.0) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://maps/shaders/stone.gdshader")
 	mat.set_shader_parameter("noise_tex", _noise_tex)
 	mat.set_shader_parameter("stone", stone)
 	mat.set_shader_parameter("top", top)
-	mat.set_shader_parameter("block", block)
-	mat.set_shader_parameter("slab", slab)
+	mat.set_shader_parameter("block", block * MASONRY_SCALE)
+	mat.set_shader_parameter("slab", slab * PAVING_SCALE)
 	mat.set_shader_parameter("rock", rock)
 	mat.set_shader_parameter("foot", foot)
 	mat.set_shader_parameter("storey", STEP)

@@ -7,9 +7,9 @@ uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform vec3 stone : source_color = vec3(0.80, 0.78, 0.73);
 uniform vec3 top : source_color = vec3(0.62, 0.60, 0.55);
 /// Width and height of a block, m.
-uniform vec2 block = vec2(1.6, 0.8);
+uniform vec2 block = vec2(0.64, 0.32);
 /// Size of a paving slab on level tops, m.
-uniform float slab = 1.5;
+uniform float slab = 0.6;
 /// How much of the sides is natural rock showing through, 0..1.
 uniform float rock = 0.0;
 /// Darker band of damp and moss at the foot of walls standing on y = `foot`.
@@ -37,7 +37,7 @@ void vertex() {
 void fragment() {
 	vec3 n = normalize(wnormal);
 	float dist = length(wpos - CAMERA_POSITION_WORLD);
-	float detail = 1.0 - smoothstep(120.0, 500.0, dist);
+	float detail = 1.0 - smoothstep(60.0, 260.0, dist);
 	float n_big = texture(noise_tex, wpos.xz / 190.0 + wpos.y / 130.0).r;
 	vec3 col;
 	if (n.y > 0.6) {
@@ -49,7 +49,7 @@ void fragment() {
 		vec2 f = fract(g);
 		float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * slab;
 		col = top * (0.90 + 0.14 * shade * detail);
-		col *= 1.0 - 0.22 * detail * (1.0 - smoothstep(0.0, 0.035, edge));
+		col *= 1.0 - 0.22 * detail * (1.0 - smoothstep(0.0, 0.02, edge));
 		col *= 0.84 + 0.3 * texture(noise_tex, wpos.xz / 23.0).r;
 		col = mix(col, top * vec3(0.78, 0.82, 0.70), smoothstep(0.55, 0.8, n_big) * 0.4);
 	} else {
@@ -65,7 +65,7 @@ void fragment() {
 		vec2 f = vec2(fract(bx), fract(wpos.y / block.y));
 		float edge = min(min(f.x, 1.0 - f.x) * block.x, min(f.y, 1.0 - f.y) * block.y);
 		vec3 built = stone * (0.90 + 0.14 * shade * detail);
-		built *= 1.0 - 0.2 * detail * (1.0 - smoothstep(0.0, 0.03, edge));
+		built *= 1.0 - 0.2 * detail * (1.0 - smoothstep(0.0, 0.018, edge));
 		// Natural rock: strata and cracks.
 		float strata = texture(noise_tex, vec2(u / 260.0, wpos.y / 9.0)).r;
 		float crags = texture(noise_tex, vec2(u / 31.0, wpos.y / 47.0) + 0.3).r;

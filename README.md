@@ -246,7 +246,8 @@ only the keyboard works for now.
 The quad arms once the arm switch is on and throttle is below 10 %. Space
 arms and disarms with a stick device too.
 F2 switches flight controller, J and K tilt the camera down and up by 5
-degrees (it starts at 25), M turns the sound on and off, Esc quits. On maps with several spawn points
+degrees (it starts at 25), H and L narrow and widen its field of view by 5
+degrees (vertical, starts at 95), F switches a fisheye lens on and off, M turns the sound on and off, Esc quits. On maps with several spawn points
 (the citadel) the number keys jump between them.
 
 ## Test

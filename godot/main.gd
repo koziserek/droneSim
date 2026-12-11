@@ -12,8 +12,12 @@ extends Node3D
 ## Keyboard, used when no such device is present: W/S throttle, A/D yaw,
 ## arrow keys pitch + roll.
 ## Always: Space = arm / disarm, R = reset, 1-9 = jump to a spawn point, F2 = next flight
-## controller, J / K = tilt the camera down / up by 5 degrees, M = sound
+## controller, J / K = tilt the camera down / up by 5 degrees, H / L = narrow /
+## widen its field of view by 5 degrees, F = fisheye lens on / off, M = sound
 ## on / off, Esc = quit.
+## The field of view is the vertical one of the flat picture, as Godot counts
+## it. The fisheye lens keeps what the corners of the screen see and bends
+## the rest, see `fisheye.gdshader`.
 ##
 ## Flight controllers: the built-in one, real Betaflight in-process, and real
 ## Betaflight as a separate SITL process. Start with `-- --fc=betaflight` or
@@ -24,6 +28,14 @@ const DEFAULT_MAP := "res://maps/valley.tscn"
 const CAMERA_TILT_DEG := 25.0
 const CAMERA_TILT_STEP_DEG := 5.0
 const CAMERA_TILT_MAX_DEG := 80.0
+const CAMERA_FOV_DEG := 95.0
+const CAMERA_FOV_STEP_DEG := 5.0
+const CAMERA_FOV_MIN_DEG := 50.0
+const CAMERA_FOV_MAX_DEG := 140.0
+## With the fisheye lens the picture is rendered this much larger than the
+## screen each way, because the lens enlarges its middle (about 1.9x at the
+## default field of view). Higher is sharper and costs frame rate.
+const FISHEYE_OVERSAMPLE := 1.5
 const KEY_THROTTLE_RATE := 0.9
 ## Keys are all-or-nothing; keep them well inside the rate curve.
 const KEY_STICK := 0.5
@@ -40,6 +52,12 @@ var spawns: Array[Node3D] = []
 var current_spawn := 0
 var muted := false
 var camera: Camera3D
+var fisheye := false
+## Where the world is drawn while the fisheye lens is on, and its camera.
+var fisheye_view: SubViewport
+var fisheye_camera: Camera3D
+var fisheye_layer: CanvasLayer
+var fisheye_lens: ShaderMaterial
 
 
 func _ready() -> void:
@@ -72,7 +90,7 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	camera.position = Vector3(0.0, 0.03, -0.04)
 	camera.rotation_degrees.x = CAMERA_TILT_DEG
-	camera.fov = 95.0
+	camera.fov = CAMERA_FOV_DEG
 	camera.near = 0.02
 	camera.far = map.get_meta("view_distance", 8000.0)
 	drone.add_child(camera)
@@ -122,6 +140,7 @@ func _process(delta: float) -> void:
 			KEY_STICK * (float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))),
 			KEY_STICK * (float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))),
 		)
+	_update_fisheye()
 	_update_hud()
 
 
@@ -139,6 +158,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				_tilt_camera(-CAMERA_TILT_STEP_DEG)
 			KEY_K:
 				_tilt_camera(CAMERA_TILT_STEP_DEG)
+			KEY_H:
+				camera.fov = clampf(camera.fov - CAMERA_FOV_STEP_DEG, CAMERA_FOV_MIN_DEG, CAMERA_FOV_MAX_DEG)
+			KEY_L:
+				camera.fov = clampf(camera.fov + CAMERA_FOV_STEP_DEG, CAMERA_FOV_MIN_DEG, CAMERA_FOV_MAX_DEG)
+			KEY_F:
+				_set_fisheye(not fisheye)
 			KEY_M:
 				muted = not muted
 				drone.set_sound_volume(0.0 if muted else 1.0)
@@ -151,6 +176,62 @@ func _unhandled_input(event: InputEvent) -> void:
 					key_throttle = 0.0
 					var at := spawns[number].global_transform.orthonormalized()
 					drone.respawn_at(at.origin, at.basis.get_euler().y)
+
+
+## The fisheye lens: the world is drawn by a second camera into its own
+## viewport, and a full-screen shader bends that picture onto the screen.
+func _set_fisheye(on: bool) -> void:
+	fisheye = on
+	if on and fisheye_view == null:
+		var root := get_viewport()
+		fisheye_view = SubViewport.new()
+		fisheye_view.msaa_3d = root.msaa_3d
+		fisheye_view.screen_space_aa = root.screen_space_aa
+		fisheye_view.use_taa = root.use_taa
+		fisheye_view.use_debanding = root.use_debanding
+		fisheye_view.positional_shadow_atlas_size = root.positional_shadow_atlas_size
+		add_child(fisheye_view)
+		fisheye_camera = Camera3D.new()
+		fisheye_view.add_child(fisheye_camera)
+		fisheye_camera.make_current()
+		# Moves the second camera with the first the moment the drone moves.
+		var follow := RemoteTransform3D.new()
+		camera.add_child(follow)
+		follow.remote_path = follow.get_path_to(fisheye_camera)
+		fisheye_lens = ShaderMaterial.new()
+		fisheye_lens.shader = preload("res://fisheye.gdshader")
+		fisheye_lens.set_shader_parameter("source", fisheye_view.get_texture())
+		fisheye_lens.set_shader_parameter("oversample", FISHEYE_OVERSAMPLE)
+		var screen := ColorRect.new()
+		screen.material = fisheye_lens
+		screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+		screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		fisheye_layer = CanvasLayer.new()
+		fisheye_layer.layer = 0
+		fisheye_layer.add_child(screen)
+		add_child(fisheye_layer)
+	if fisheye_view:
+		fisheye_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+		fisheye_layer.visible = on
+		# The screen shows the bent picture: don't draw the world twice.
+		get_viewport().disable_3d = on
+	_update_fisheye()
+
+
+## Keep the fisheye camera and lens in step with the camera and the window.
+func _update_fisheye() -> void:
+	if not fisheye:
+		return
+	var window := get_viewport().get_visible_rect().size
+	var size := Vector2i(window * FISHEYE_OVERSAMPLE)
+	if fisheye_view.size != size:
+		fisheye_view.size = size
+	fisheye_camera.fov = camera.fov
+	fisheye_camera.near = camera.near
+	fisheye_camera.far = camera.far
+	fisheye_lens.set_shader_parameter("half_tan", tan(deg_to_rad(camera.fov) * 0.5))
+	fisheye_lens.set_shader_parameter("aspect", window.x / window.y)
+	fisheye_lens.set_shader_parameter("screen_height", window.y)
 
 
 func _tilt_camera(by_deg: float) -> void:
@@ -181,7 +262,7 @@ func _update_hud() -> void:
 	if spawns.size() > 1:
 		device += "  |  spawn %d of %d: %s (number keys)" % [current_spawn + 1, spawns.size(), String(spawns[current_spawn].name).trim_prefix("Spawn_").replace("_", " ")]
 	var battery := drone.get_battery()
-	hud.text = "%s\nthrottle %3d%%\nspeed %5.1f km/h\naltitude %5.1f m\nbattery %4.1f V  %3.0f A  %4.0f mAh used\ncamera %d deg (J / K)\n\n%s  |  FC: %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps" % [
+	hud.text = "%s\nthrottle %3d%%\nspeed %5.1f km/h\naltitude %5.1f m\nbattery %4.1f V  %3.0f A  %4.0f mAh used\ncamera tilt %d deg (J / K), field of view %d deg (H / L), %s (F)\n\n%s  |  FC: %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps" % [
 		state,
 		roundi(drone.get_sticks().x * 100.0),
 		drone.get_velocity().length() * 3.6,
@@ -190,6 +271,8 @@ func _update_hud() -> void:
 		battery.y,
 		battery.z,
 		roundi(camera.rotation_degrees.x),
+		roundi(camera.fov),
+		"fisheye lens" if fisheye else "flat lens",
 		device,
 		fc,
 		loop.x,
