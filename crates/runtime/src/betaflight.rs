@@ -19,6 +19,7 @@ use std::io::{self, ErrorKind};
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use dronesim_core::glam::{Mat3, Quat, Vec3};
 use dronesim_core::{FcInput, FcLinkStats, FlightController};
@@ -97,7 +98,8 @@ impl BetaflightSitl {
             .stdout(log.try_clone()?)
             .stderr(log);
         die_with_parent(&mut command);
-        let child = command.spawn()?;
+        let mut child = command.spawn()?;
+        wait_until_booted(&mut child, &config.workdir.join("sitl.log"))?;
 
         Ok(Self {
             child,
@@ -256,6 +258,30 @@ pub(crate) fn provision(binary: &Path, workdir: &Path) -> io::Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Wait for the firmware to finish starting up. Its receive thread takes
+/// state packets from the first moment, but hands them to a gyro driver that
+/// only exists later in start-up: a packet arriving in between crashes it.
+/// Opening the MSP port comes after the sensors, and is announced in the log.
+fn wait_until_booted(child: &mut Child, log: &Path) -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if fs::read(log).is_ok_and(|text| text.windows(9).any(|w| w == b"bind port")) {
+            return Ok(());
+        }
+        if let Some(status) = child.try_wait()? {
+            return Err(io::Error::other(format!(
+                "Betaflight SITL stopped while starting ({status}); see {}",
+                log.display()
+            )));
+        }
+        if Instant::now() > deadline {
+            // No announcement: carry on as before rather than refuse to fly.
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Make sure the firmware never outlives us, even if we crash.
