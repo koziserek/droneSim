@@ -36,7 +36,7 @@ vec3 variation(vec3 colour, vec3 mean) {
 /// `look` (from `variation`) fading out with distance: far off, single
 /// stones are too small to see and only the pattern of repeats would show.
 vec3 fading(vec3 look, float dist) {
-	return mix(look, vec3(1.0), smoothstep(120.0, 500.0, dist));
+	return mix(look, vec3(1.0), smoothstep(80.0, 320.0, dist));
 }
 
 /// The surface normal (view space) bent by a normal map read at `uv`, for

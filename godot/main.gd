@@ -13,7 +13,10 @@ extends Node3D
 ## arrow keys pitch + roll.
 ## Always: Space = arm / disarm, R = reset, 1-9 = jump to a spawn point, F2 = next flight
 ## controller, J / K = tilt the camera down / up by 5 degrees, H / L = narrow /
-## widen its field of view by 5 degrees, F = fisheye lens on / off, V = next
+## widen its field of view by 5 degrees, F = fisheye lens on / off, B = the
+## look of a small camera on / off (see `camera_look.gdshader`), G = richer
+## light on / off (light bouncing between surfaces, and haze that the sun
+## shines through; costs frame rate), V = next
 ## view (on board, chase, from the ground), P = pause, M = sound on / off,
 ## Esc = quit. On screen: U = flight readout, I = race readout and the pointer
 ## to the next gate, O = settings and system lines; each key shows or hides.
@@ -93,6 +96,15 @@ var fisheye_view: SubViewport
 var fisheye_camera: Camera3D
 var fisheye_layer: CanvasLayer
 var fisheye_lens: ShaderMaterial
+## The small-camera look: blur from turning, fringes, dark corners, noise,
+## and exposure that follows the scene. On the on-board view only.
+var camera_look := false
+## Bounced light and sunlit haze, see `_set_rich_light`.
+var rich_light := false
+var look_layer: CanvasLayer
+var look_material: ShaderMaterial
+var look_exposure := CameraAttributesPractical.new()
+var _camera_was := Basis.IDENTITY
 
 
 func _ready() -> void:
@@ -219,6 +231,7 @@ func _process(delta: float) -> void:
 		race.advance(drone.global_position, 0.0 if drone.is_paused() else delta, get_viewport().get_camera_3d().global_position if get_viewport().get_camera_3d() else drone.global_position)
 	_update_outside(delta)
 	_update_fisheye()
+	_update_camera_look(delta)
 	_update_hud()
 
 
@@ -330,6 +343,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				camera.fov = clampf(camera.fov + CAMERA_FOV_STEP_DEG, CAMERA_FOV_MIN_DEG, CAMERA_FOV_MAX_DEG)
 			KEY_F:
 				_set_fisheye(not fisheye)
+			KEY_B:
+				camera_look = not camera_look
+				_apply_lens()
+			KEY_G:
+				_set_rich_light(not rich_light)
 			KEY_V:
 				_set_view((view + 1) % VIEW_COUNT)
 			KEY_P:
@@ -361,6 +379,7 @@ func _lens_on() -> bool:
 
 
 func _apply_lens() -> void:
+	_apply_camera_look()
 	var on := _lens_on()
 	if on and fisheye_view == null:
 		var root := get_viewport()
@@ -372,6 +391,7 @@ func _apply_lens() -> void:
 		fisheye_view.positional_shadow_atlas_size = root.positional_shadow_atlas_size
 		add_child(fisheye_view)
 		fisheye_camera = Camera3D.new()
+		fisheye_camera.attributes = camera.attributes
 		fisheye_view.add_child(fisheye_camera)
 		fisheye_camera.make_current()
 		# Moves the second camera with the first the moment the drone moves.
@@ -387,7 +407,8 @@ func _apply_lens() -> void:
 		screen.set_anchors_preset(Control.PRESET_FULL_RECT)
 		screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		fisheye_layer = CanvasLayer.new()
-		fisheye_layer.layer = 0
+		# Under the camera look, which works on the finished picture.
+		fisheye_layer.layer = -1
 		fisheye_layer.add_child(screen)
 		add_child(fisheye_layer)
 	if fisheye_view:
@@ -396,6 +417,81 @@ func _apply_lens() -> void:
 		# The screen shows the bent picture: don't draw the world twice.
 		get_viewport().disable_3d = on
 	_update_fisheye()
+
+
+## Light that bounces between surfaces (shaded streets pick up colour from
+## sunlit walls) and haze the sun shines through. Works on any map that has
+## a WorldEnvironment named "Environment"; costs a good part of the frame
+## rate, so it is off until asked for.
+func _set_rich_light(on: bool) -> void:
+	rich_light = on
+	var holder := find_child("Environment", true, false) as WorldEnvironment
+	if holder == null or holder.environment == null:
+		rich_light = false
+		return
+	var env := holder.environment
+	env.sdfgi_enabled = on
+	env.sdfgi_cascades = 6
+	env.sdfgi_min_cell_size = 0.8
+	env.sdfgi_use_occlusion = true
+	env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
+	env.sdfgi_energy = 1.0
+	env.volumetric_fog_enabled = on
+	env.volumetric_fog_density = 0.0015
+	env.volumetric_fog_albedo = Color(0.9, 0.93, 1.0)
+	env.volumetric_fog_length = 400.0
+	env.volumetric_fog_anisotropy = 0.6
+	env.volumetric_fog_sky_affect = 0.0
+	var sun := find_child("Sun", true, false) as DirectionalLight3D
+	if sun:
+		sun.light_volumetric_fog_energy = 1.0 if on else 0.0
+
+
+func _apply_camera_look() -> void:
+	var on := camera_look and view == VIEW_ON_BOARD
+	if on and look_layer == null:
+		look_exposure.auto_exposure_enabled = true
+		look_exposure.auto_exposure_scale = 0.35
+		look_exposure.auto_exposure_speed = 1.2
+		look_exposure.auto_exposure_min_sensitivity = 40.0
+		look_exposure.auto_exposure_max_sensitivity = 500.0
+		look_material = ShaderMaterial.new()
+		look_material.shader = preload("res://camera_look.gdshader")
+		var screen := ColorRect.new()
+		screen.material = look_material
+		screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		look_layer = CanvasLayer.new()
+		look_layer.layer = 0
+		look_layer.add_child(screen)
+		add_child(look_layer)
+	if look_layer:
+		look_layer.visible = on
+	# A map may set its own camera attributes through its environment; ours
+	# take over only while the look is on.
+	camera.attributes = look_exposure if on else null
+	if fisheye_camera:
+		fisheye_camera.attributes = camera.attributes
+	_camera_was = camera.global_basis
+
+
+## Tell the camera look how fast the camera is turning.
+func _update_camera_look(delta: float) -> void:
+	if look_layer == null or not look_layer.visible or delta <= 0.0:
+		return
+	# The turn since the last frame, seen from the camera itself.
+	var now := camera.global_basis.orthonormalized()
+	var turn := (_camera_was.inverse() * now).get_rotation_quaternion()
+	_camera_was = now
+	var angle := turn.get_angle()
+	var turning := Vector3.ZERO
+	if angle > 1e-6 and not drone.is_paused():
+		turning = turn.get_axis() * angle / delta
+	var window := get_viewport().get_visible_rect().size
+	look_material.set_shader_parameter("turning", turning)
+	# The fisheye lens enlarges the middle: the same turn smears it further.
+	look_material.set_shader_parameter("half_tan", tan(deg_to_rad(camera.fov) * 0.5) * (0.55 if fisheye else 1.0))
+	look_material.set_shader_parameter("aspect", window.x / window.y)
 
 
 ## Keep the fisheye camera and lens in step with the camera and the window.
@@ -455,10 +551,12 @@ func _update_hud() -> void:
 	hud_race.text = race.readout() if race else ""
 	var air := drone.get_wind()
 	var wind_text := "calm" if air.length() < 0.05 else "wind %d km/h from %03d" % [roundi(air.length() * 3.6), posmod(roundi(rad_to_deg(atan2(-air.x, air.z))), 360)]
-	hud_info.text = "camera tilt %d deg (J / K), field of view %d deg (H / L), %s (F), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, M sound, R reset, Esc quit" % [
+	hud_info.text = "camera tilt %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (G), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, M sound, R reset, Esc quit" % [
 		roundi(camera.rotation_degrees.x),
 		roundi(camera.fov),
 		"fisheye lens" if fisheye else "flat lens",
+		"on" if camera_look else "off",
+		"on" if rich_light else "off",
 		VIEW_NAMES[view],
 		device,
 		fc,

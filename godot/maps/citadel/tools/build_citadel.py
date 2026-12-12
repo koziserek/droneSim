@@ -367,7 +367,7 @@ PROGRAMME = [
     ("T5-TREASURY", "Treasury and mint", "civic", 5, -102, "BC", 28, 12, 3, ""),
     ("T6-GUEST", "Guest houses for envoys", "hospitality", 6, 76, "BC", 30, 11, 3, ""),
     ("T6-OFFICERS", "Captains' lodgings", "military", 6, 112, "BC", 30, 10, 3, ""),
-    ("T6-CISTERN", "Upper cistern and water tower", "water", 6, 150, "B", 20, 12, 1, "Where the siphon main arrives. Feeds every tier below by gravity."),
+    ("T6-CISTERN", "Upper cistern and water tower", "water", 6, 150, "B", 20, 12, 1, "Where the pressure main arrives: tier 6 and the citadel stand above the canal. A reserve for every tier below."),
     ("T6-ARMOURY", "Citadel guard armoury", "military", 6, -48, "BC", 26, 10, 3, ""),
 ]
 # Public fountains: (tier, bearing). Each sits on a small pocket square on the inner row, or in a market square.
@@ -564,11 +564,16 @@ high = mv[mf][:, :, 2].mean(axis=1) > 1350
 add("snow", mv, mf[high])
 add("mountain", mv, mf[~high])
 item("MOUNTAIN", "The mountain", "terrain", 0, (MC[0], MC[1], 0), (2 * MR, 2 * MR, MH), 0, priority=3, node="mountain",
-     notes="Backdrop only: a rough cone. Needs real terrain.")
+     notes="A rough cone here; the dressing (citadel.gd) breaks it into ridges, keeping this shape above the saddle.")
 
 # ================================================================= water supply
-# A spring on the mountain feeds a header tank above the level of the citadel fountain. A closed pipe
-# (an inverted siphon) runs down, along the saddle and up again inside the rock.
+# A waterfall on the mountain's east flank fills a basin at the head of the saddle. From there open
+# channels run along the saddle's edges to the city and are carried round it on the tier walls. That
+# water stands at the saddle's level, below tiers 6 and 7: those are served by a closed pipe (an
+# inverted siphon) from a header tank higher up the mountain.
+#
+# Only the header tank and the pipe are blocks in the model. Everything with status "dressed" is built
+# when the map loads, by maps/citadel_water.gd, which is where its measurements live: keep the two in step.
 HEADER_Z = H[6] + 30.0
 hx = -600.0
 while mountain_z(hx, 50.0) < HEADER_Z and hx > -1500:
@@ -576,16 +581,76 @@ while mountain_z(hx, 50.0) < HEADER_Z and hx > -1500:
 node = landmark("W-HEADER", "Spring intake and header tank", "water", "Water_supply")
 box(node, hx, 50, mountain_z(hx, 50.0) - 4, 16, 12, 9)
 item("W-HEADER", "Spring intake and header tank", "water", 0, (hx, 50, mountain_z(hx, 50.0)), (16, 12, 5), 0, priority=1, node=node,
-     notes=f"Must stand at least {HEADER_Z:.0f} m above the gate level, 30 m above the citadel fountain.")
-node = landmark("W-SIPHON", "Siphon main along the saddle", "water", "Water_supply")
+     notes=f"For tiers 6 and 7 only. Must stand at least {HEADER_Z:.0f} m above the gate level, 30 m above the citadel fountain. "
+           "Its intake from the waterfall's stream, 45 m to the south, is not modelled.")
+node = landmark("W-SIPHON", "Siphon main along the saddle", "water", "Water_supply")   # the node keeps its first name
 box(node, (hx - R[5]) / 2, 50, SADDLE_Z, -R[5] - hx, 2.4, 1.8)
-item("W-SIPHON", "Siphon main along the saddle", "water", 0, (hx, 50, SADDLE_Z), (-R[5] - hx, 2.4, 1.8), 0, priority=1, node=node,
-     end=(-R[5], 50, SADDLE_Z), notes="Stone-cased pressure pipe on the north edge of the saddle. About 90 m of head at its lowest point.")
+item("W-SIPHON", "Pressure main along the saddle", "water", 0, (hx, 50, SADDLE_Z), (-R[5] - hx, 2.4, 1.8), 0, priority=1, node=node,
+     end=(-R[5], 50, SADDLE_Z), notes="Stone-cased pipe to tiers 6 and 7, about 90 m of head at its lowest point. It lies where the leat "
+                                      "runs, so the dressing hides this block: the pipe is taken to be inside the leat's north bank.")
 ucx, ucy = polar(row_span(6, "B")[0] + 5, 150)
 item("W-RISER", "Riser from the siphon to the upper cistern and citadel", "water", 6, (-R[5], 50, SADDLE_Z), status="planned", priority=1,
      end=(ucx, ucy, H[5]), notes="Shaft inside the rock. One branch fills the upper cistern on tier 6, one continues up to the citadel.")
 item("T7-CISTERN", "Citadel cistern (underground)", "water", 7, (10, 30, H[6] - 8), (20, 14, 6), 0, status="planned", priority=2,
      notes="Under the court north of the fountain.")
+
+CANAL_Z = SADDLE_Z + 0.6                    # water level of the channels on the saddle
+FACE_X = -760.0                             # where the mountain's face meets the saddle top
+CHUTE_X = -327.0                            # where tier 3's wall meets the saddle
+HIGH_R, LOW_R = 207.4, 332.7                # centre lines of the channels on the walls of tiers 5 and 3
+HIGH_Z = H[4] + WALL_H + 0.55               # their water levels
+LOW_Z = H[2] + WALL_H + 8.3
+TERRACE_X = (-776.0, -478.0)                # farm terraces on the saddle's south face, outside the outer wall
+TERRACE_N, TERRACE_RISE, TERRACE_TREAD = 25, 6.0, 7.0
+GLASS_X = (-612.0, -478.0)                  # glasshouses on its north face
+GLASS_N, GLASS_DEPTH, GLASS_VAULT = 4, 15.0, 22.0
+dressed = dict(status="dressed", node="Waterworks (citadel_water.gd)")
+item("W-FALL", "Waterfall on the mountain", "water", 0, (-1128, 0, 567), (370, 13, 415), 0, priority=1, end=(FACE_X, 0, SADDLE_Z), **dressed,
+     notes="A stream from high on the east flank: down the steep upper face, a pool on the shelf at 300 m, then the last 150 m "
+           "to the saddle. 4 m wide at the top, 13 m at the foot.")
+item("W-BASIN", "Basin at the head of the saddle", "water", 0, (-752, 0, SADDLE_Z), (16, 26, 1), 0, priority=1, **dressed,
+     notes="Behind the House of the Kings, under the waterfall. Channels leave it north and south, round the head of the saddle.")
+item("W-CANAL", "Canal along the south edge of the saddle", "water", 0, (-748, -46, SADDLE_Z), (534, 8, 1), 0, priority=1,
+     end=(-214, -46, SADDLE_Z), **dressed,
+     notes=f"Open channel, 8 m wide and 0.6 m deep between stone banks, water at {CANAL_Z:.1f} m. Sluices on its south bank feed the "
+           "terraces and the south aqueduct. Five slab bridges.")
+item("W-LEAT", "Leat along the north edge of the saddle", "water", 0, (-748, 50, SADDLE_Z), (421, 3, 1), 0, priority=2,
+     end=(CHUTE_X, 50, SADDLE_Z), **dressed,
+     notes="Open channel 3 m wide. Feeds the glasshouses and the north aqueduct. The pressure main runs in its north bank.")
+item("W-DIVIDE", "Dividing basin at the city end of the canal", "water", 0, (-205, -47, SADDLE_Z), (18, 14, 1), 0, priority=1, **dressed,
+     notes="Where the canal ends. The high channel leaves from its south side.")
+item("AQ-HIGH", "High channel on the wall of tier 5", "water", 5, (*polar(HIGH_R, -163.1), H[4] + WALL_H), (565, 2.6, 0.9), 0, priority=1,
+     end=(*polar(HIGH_R, -8), H[4] + WALL_H), **dressed,
+     notes=f"The canal's own level ({HIGH_Z:.1f} m), so it needs no arches: a trough 1.8 m wide on top of the wall, from the saddle "
+           "round the south side to the keel. Sluice houses at bearings -140, -95, -82, -40 and -7, above the fountains of tiers 4 and 5 "
+           "and the tier-4 cistern.")
+for aq_id, aq_name, b0, b1, arches, towers in (("AQ-SOUTH", "South aqueduct on the wall of tier 3", -169.45, -2.4, 139, "-155, -118, -72, -35 and -2"),
+                                               ("AQ-NORTH", "North aqueduct on the wall of tier 3", 169.45, 120.0, 41, "155 and 120")):
+    item(aq_id, aq_name, "water", 3, (*polar(LOW_R, b0), H[2] + WALL_H), (rad(abs(b1 - b0)) * LOW_R, 2.2, 8.6), 0, priority=1,
+         end=(*polar(LOW_R, b1), H[2] + WALL_H), **dressed,
+         notes=f"{arches} arches of 5.2 m span standing on the wall, the channel 8 m above it (water at {LOW_Z:.1f} m). Water towers "
+               f"at bearings {towers}, above the fountains of tiers 2 and 3."
+               + (" Stops short of the north side, where the race lap climbs over the walls: the north-east of each tier still "
+                  "depends on the planned mains." if aq_id == "AQ-NORTH" else " Runs to the keel."))
+    side = -1 if b0 < 0 else 1
+    item(f"W-CHUTE-{aq_id[3]}", f"Chute down the saddle's {'south' if side < 0 else 'north'} face", "water", 3,
+         (CHUTE_X, side * SADDLE_HW, LOW_Z), (4.6, 1.4, SADDLE_Z - LOW_Z), 0, priority=2, end=(CHUTE_X, side * SADDLE_HW, SADDLE_Z), **dressed,
+         notes=f"Water falls {CANAL_Z - LOW_Z:.0f} m down a stone rib into a tank at the head of the {'south' if side < 0 else 'north'} aqueduct.")
+terrace_m2 = TERRACE_N * TERRACE_TREAD * (TERRACE_X[1] - TERRACE_X[0])
+item("FARM-TERRACES", "Farm terraces on the saddle's south face", "gardens", 0, (sum(TERRACE_X) / 2, -SADDLE_HW - TERRACE_N * TERRACE_TREAD / 2, 0),
+     (TERRACE_X[1] - TERRACE_X[0], TERRACE_N * TERRACE_TREAD, SADDLE_Z), 0, priority=1, **dressed,
+     notes=f"Outside the outer wall, facing the sun: {TERRACE_N} terraces, each {TERRACE_RISE:.0f} m lower and {TERRACE_TREAD:.0f} m farther out than the one "
+           f"above. Vegetables, salad and trained fruit trees, watered by three stepped rills from the canal. {terrace_m2 / 1e4:.1f} ha of beds as "
+           "drawn, about 3 ha clear of the mountain's slope, which buries the west end. Needs stairs, a wall at the foot and a postern.")
+item("FARM-LEDGES", "Planted ledges on the saddle's south face", "gardens", 3, (-333, -SADDLE_HW - 1.5, 0), (244, 3, SADDLE_Z), 0, priority=2, **dressed,
+     notes="Inside the walls the face rises straight from each tier's floor. 44 ledges 3 m deep, every 8 m up, above tiers 1 to 4: "
+           "about 0.6 ha of beds. Reached from the saddle by ladders and hoists, which are not modelled.")
+item("GLASSHOUSES", "Glasshouses and mushroom vaults on the saddle's north face", "gardens", 0,
+     (sum(GLASS_X) / 2, SADDLE_HW + GLASS_N * GLASS_DEPTH / 2, 0), (GLASS_X[1] - GLASS_X[0], GLASS_N * GLASS_DEPTH, 6 + GLASS_VAULT * (GLASS_N - 1) + 19), 0,
+     priority=1, **dressed,
+     notes=f"Outside the outer wall, in the saddle's shade: {GLASS_N} lean-to glasshouses, each {GLASS_X[1] - GLASS_X[0]:.0f} m long and {GLASS_DEPTH:.0f} m deep, "
+           f"stepped up the face ({(GLASS_X[1] - GLASS_X[0]) * GLASS_DEPTH * GLASS_N / 1e4:.1f} ha under glass). Each stands on a stone vault "
+           "{0:.0f} m high: cool, dark and damp, for mushrooms and for keeping roots. A chute from the leat waters them.".format(GLASS_VAULT))
 
 # ================================================================= the plain, the out-wall and the river
 G = 45000.0
@@ -726,7 +791,7 @@ for rid, (rname, pts) in RILLS.items():
     ribbon("flat_rills", sm, 7, GROUND_Z + 0.12)
     rill_line[rid] = dense(sm, 30.0)
     item(rid, rname, "stream", 0, (*sm[0], 0), (0, 7, 0), 0, priority=3, node="flat_rills", end=(*sm[-1], 0),
-         notes="7 m wide. Needs banks, willows, fords and a mill race at each mill.")
+         notes="7 m wide, in a shallow valley of the shaped land. Needs fords and a mill race at each mill.")
 RILL_PTS = np.vstack(list(rill_line.values()))
 
 for rid, P in rill_line.items():                       # planned: bridges and culverts
@@ -1177,8 +1242,10 @@ if DESIGN:
               "in the model (the `node` column); ordinary houses are merged per tier and zone, so hide the whole group once a tier is done.\n"
               "- **`bearing_deg`** and **`radius_m`** give the same place the way the city is laid out: bearing from east, positive "
               "to the north, and distance from the centre.\n"
-              "- **Status** is `greybox` (a placeholder block exists) or `planned` (nothing built yet; the model has an empty node "
-              "named `TODO ...` at the spot).\n"
+              "- **Status** is `greybox` (a placeholder block exists), `planned` (nothing built yet; the model has an empty node "
+              "named `TODO ...` at the spot) or `dressed` (not in the model: built when the map loads, by `maps/citadel_water.gd`).\n"
+              "- **Heights outside the walls**: the model and these lists put everything on the plain at y = 0. In the map the land has "
+              "a shape, and each thing stands that much higher or lower: add `land_height(x, z) + 0.3` (see `maps/citadel.gd`).\n"
               "- **Priority** 1 = landmarks and things the city cannot work without, 2 = facilities that shape a street, 3 = fill.\n"
               "- **Tier** 1 to 7 is inside the city; tier 0 is everything else: the keel, the saddle, the townlands and beyond.\n")
     md.append("## Model structure\n")
@@ -1186,6 +1253,9 @@ if DESIGN:
                           c=sum(1 for n, i in NODES.items() if i["group"] == g and " - " in n)) for g in GROUPS if g != "Spawns"],
                     [("Group node", lambda r: r["g"]), ("Shared meshes", lambda r: r["n"]), ("Named facility nodes", lambda r: r["c"])]))
     md.append("\nSpawn points are empty nodes under `Spawns`.\n")
+    md.append("The model is not all of the map. When the map loads, `maps/citadel.gd` dresses these blocks, `maps/citadel_land.gd` "
+              "replaces the flat `ground` with shaped land and moves what stands on the plain onto it, and `maps/citadel_water.gd` "
+              "adds the water works and the saddle's farms under a node named `Waterworks`.\n")
     md.append("## The tiers\n")
     trs = []
     for lv in range(1, 8):
@@ -1213,11 +1283,22 @@ if DESIGN:
         dict(a="Housing", b=f"{sum(v[0] for v in house_stats.values()):,} blocks, room for about {population:,} people",
              c="Enough for a city of this footprint. The book's city is half empty, so about half that would be in use."),
         dict(a="Water, daily", b=f"{water_day:,.0f} m3 a day at {WATER_L_PER_DAY:.0f} litres a head ({water_day * 1000 / 86400:.1f} litres a second)",
-             c="A modest mountain spring covers it. Delivered by the siphon main to the upper cistern, then by gravity tier to tier."),
+             c="A small part of what the waterfall brings. The canal on the saddle carries it to the city at 152 m, level with "
+               "tier 5's wall: tiers 1 to 5 are fed by gravity from channels on the walls, tiers 6 and 7 by the pressure main."),
+        dict(a="Water, supply", b=f"Canal 8 m wide and 0.6 m deep: on the order of 1 m3 a second at a slow walk, {86400 / water_day:,.0f} times the city's need",
+             c="The surplus is the point: it waters the saddle's terraces and glasshouses, keeps the fountains running and the cisterns "
+               "full, and flushes the street drains. What is left should run on to the streams, which is not modelled."),
         dict(a="Water, siege reserve", b=f"{siege_m3:,.0f} m3 for {SIEGE_DAYS} days at {SIEGE_L_PER_DAY:.0f} litres a head",
-             c="Cisterns are planned under each tier's square but not built. Without them the city depends on one pipe."),
+             c="Cisterns are planned under each tier's square but not built. The canal is open and outside the walls for 300 m, and "
+               "the waterfall can be turned aside up the mountain: without the cisterns a siege ends when the water does."),
         dict(a="Water, reach", b="Longest walk to a fountain along the main street: " + ", ".join(f"tier {lv} {gaps[lv]:.0f} m" for lv in range(1, 7)),
-             c="Acceptable. The west side of every tier is cut off by the saddle and is served from one side only."),
+             c="Acceptable. The west side of every tier is cut off by the saddle and is served from one side only. The aqueducts' "
+               "water towers stand above fountains on the south side and the north-west; from bearing 120 round to the keel on the north "
+               "the fountains still depend on the planned mains between cisterns."),
+        dict(a="Fresh food", b=f"About 3 ha of terraces, 0.6 ha of ledges and {(GLASS_X[1] - GLASS_X[0]) * GLASS_DEPTH * GLASS_N / 1e4:.1f} ha under glass on the saddle",
+             c="Vegetables, fruit and mushrooms for the citadel, the houses of healing and the upper tiers, within the walls' reach and "
+               "watered all year. A garden, not a granary: at about 100 m2 a head for vegetables it feeds some 400 people. The market "
+               "gardens of the townlands feed the rest."),
         dict(a="Grain stores", b=f"{grain_year:,.0f} t a year needed for city and townlands; city stores hold about {store_t:,.0f} t ({store_t / grain_year * 12:.0f} months)",
              c=f"{len(stores)} granaries and storehouses, grain {GRAIN_DEPTH_M} m deep on each floor. Generous, as a fortress city's should be."),
         dict(a="Grain supply", b=f"The townlands grow about {grain_made:,.0f} t a year",
@@ -1229,8 +1310,25 @@ if DESIGN:
         dict(a="Waste", b="No sewers modelled",
              c="Planned as street drains falling to two outfalls on tier 1, plus a night-soil depot. Needs proper design."),
         dict(a="Fire", b="Stone city, shared ovens on tier 3, forges kept to the tier-1 wall",
-             c="No fire-breaks or water points beyond the fountains."),
+             c="No fire-breaks. The channels on the walls of tiers 3 and 5 put running water above most of the south side."),
     ], [("Need", lambda r: r["a"]), ("Figure", lambda r: r["b"]), ("Verdict", lambda r: r["c"])]))
+    md.append("\n### Water and the saddle\n")
+    md.append("The saddle, the ridge that joins the city to the mountain, is the city's water main and its kitchen garden.\n")
+    md.append(f"- **Source**: a waterfall on the mountain's east flank drops into a basin at the head of the saddle, behind the House of the Kings.\n"
+              f"- **Canal and leat**: two open channels run east along the saddle's edges, behind the tombs: the canal (8 m wide) on "
+              f"the sunny south edge, the leat (3 m) on the north. Water level {CANAL_Z:.1f} m.\n"
+              f"- **High channel**: the canal's level is that of tier 5's wall top, so its water runs on along the top of that wall, "
+              f"round the south of the city to the keel ({HIGH_Z:.1f} m).\n"
+              f"- **Aqueducts**: at tier 3's wall a chute drops water {CANAL_Z - LOW_Z:.0f} m down each face of the saddle to an arcade standing "
+              f"on that wall ({LOW_Z:.1f} m): south round to the keel, and north as far as bearing 120.\n"
+              "- **Down to the fountains**: sluice houses and water towers on the channels stand above the fountains and cisterns of the "
+              "tier inside the wall and the tier below it. The pipes down from them are not modelled.\n"
+              f"- **Tiers 6 and 7** stand above all of this ({H[5]:.0f} and {H[6]:.0f} m). They keep the pressure main from the header tank "
+              f"at {HEADER_Z:.0f} m, the upper cistern and the citadel cistern.\n"
+              "- **Farms**: terraces on the south face outside the outer wall and planted ledges on it inside the walls, watered from "
+              "the canal; glasshouses over mushroom vaults on the shaded north face, watered from the leat.\n")
+    md.append("None of this blocks a street, a tunnel or the keel: the channels stand on walls that were already there, and nothing "
+              "is built on the north side between bearings 120 and 0, where the race lap climbs from tier to tier.\n")
     md.append("\n## Outside the walls\n")
     md.append("The book describes the townlands as rich farmland: tilled fields and orchards, homesteads with oast and garner, fold "
               "and byre, and many streams running down to the river, with few people living there. The layout below is this plan's own.\n")
@@ -1274,13 +1372,19 @@ if DESIGN:
              c="Imports land at the quays and travel the harbour road. Each gate has a village with an inn."),
         dict(a="Defence", b=f"{wall_km:.0f} km of out-wall",
              c="Far too long to man: it delays an enemy, no more. The villages have no defences of their own, so people and stock fall back to the city."),
-        dict(a="Terrain", b="Modelled flat",
-             c="The book describes slopes and terraces falling to the river. Needs a real height map before final art."),
+        dict(a="Terrain", b="Flat in the model, shaped in the map",
+             c="`tools/build_land.py` writes a height map (`land/land.bin`) that the map lays under everything outside the walls: "
+               "the land falls about 38 m from the city to the river, the streams run in shallow valleys that never climb, the plain "
+               "rolls gently (most slopes under 5%), a skirt of higher ground lies at the mountain's foot and hills of a few "
+               "hundred metres stand on the horizon and beyond the river. Within 680 m of the centre nothing is changed. "
+               "The courses of the river and streams are copied into that tool: change them in both."),
     ], [("Need", lambda r: r["a"]), ("Figure", lambda r: r["b"]), ("Verdict", lambda r: r["c"])]))
     md.append("\n### Known departures from the book\n")
     md.append("- All radii, street widths and building sizes are estimates: the book gives heights only.\n"
               "- The upper gates sit beyond 45 degrees (up to 68) so the ramps fit.\n"
-              "- Markets, granaries, baths, cisterns, the siphon, drains, foot stairs and the hoist are this plan's inventions. "
+              "- Markets, granaries, baths, cisterns, the whole water supply (waterfall, canal, aqueducts, pressure main), the terraces "
+              "and glasshouses on the saddle, drains, foot stairs and the hoist are this plan's inventions. In the book the saddle "
+              "carries only the tombs. "
               "The houses of healing, the stables, the old guesthouse, the lampwrights' street, the closed door, the tombs, the "
               "fountain, the tower and the keel come from the book.\n"
               "- Foot stairs and the goods hoist are marked optional: they ease the single-road bottleneck but are not in the book.\n"

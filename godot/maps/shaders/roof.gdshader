@@ -1,6 +1,8 @@
 shader_type spatial;
 // Tiled roofs. UV is in metres: along the eave, and up the slope.
-// COLOR.rgb is the tile colour of this roof; COLOR.a = 0 marks chimney stone.
+// COLOR.rgb is the tile colour of this roof; COLOR.a = 0 marks chimney stone
+// and COLOR.a = 0.5 plain work in the colour given (boards under the eaves,
+// the stone band below them, chimney pots).
 
 uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap_anisotropic;
 /// Lay photographed surfaces over the drawn ones, see surface.gdshaderinc.
@@ -32,8 +34,12 @@ void fragment() {
 	vec3 bump = vec3(0.0, 0.0, 1.0);
 	vec3 orm = vec3(1.0, 0.75, 0.0);
 	bool tiled = false;
-	if (COLOR.a < 0.5) {
+	if (COLOR.a < 0.25) {
 		col = vec3(0.55, 0.52, 0.47) * (0.85 + 0.3 * hash(floor(wpos.xy * 3.0)) * detail);
+		// Soot round the top.
+		col *= 0.8 + 0.2 * texture(noise_tex, wpos.xz * 0.7 + wpos.y * 0.3).r;
+	} else if (COLOR.a < 0.75) {
+		col = COLOR.rgb * (0.8 + 0.4 * texture(noise_tex, (wpos.xz + wpos.y) * 0.21).r);
 	} else {
 		tiled = fancy;
 		if (fancy) {

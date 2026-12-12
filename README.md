@@ -145,6 +145,26 @@ streams and trees are filled in. To change the layout, edit and rerun the
 generator; the dressing follows whatever the model contains. To replace a
 block with a real building, see "How to find and replace things" in the brief.
 
+Two things are not in the model at all. The plain is flat there; the map lays
+shaped land under it (`maps/citadel_land.gd`, from the height map
+`maps/citadel/land/land.bin` written by `maps/citadel/tools/build_land.py`)
+and moves the roads, streams, villages and out-wall onto it. Within 680 m of
+the city nothing moves. `land_height(x, z)` in `citadel.gd` is that ground.
+And the city's water works are built at load by `maps/citadel_water.gd`: a
+waterfall on the mountain, a canal along the saddle, aqueducts on the walls
+of tiers 3 and 5, farm terraces and glasshouses on the saddle's two faces.
+The brief's "Water and the saddle" says how it is meant to work.
+
+The dressing is split by subject: `maps/citadel_houses.gd` builds the houses
+(windows, doors and shop fronts are set back into the walls by the wall
+shader, with sills, shutters, awnings and roof overhangs as real shapes near
+by), `maps/citadel_clutter.gd` puts stalls, barrels, carts, lamps and washing
+lines in the streets, and `maps/citadel_plants.gd` with `maps/vegetation.gd`
+grows the trees, hedges and ground cover: four levels of detail per tree,
+chosen tree by tree in the shaders, and grass and flowers only near the
+camera. Tree trunks are solid; leaves, hedges and street clutter mostly are
+not.
+
 `maps/citadel_race.tscn` is the same map with `race_course` switched on: one
 lap of about 2.5 km, a start arch and 12 numbered gates, laid out in
 `_build_course()`: along the keel and off its tip, down to the
@@ -288,7 +308,10 @@ The quad arms once the arm switch is on and throttle is below 10 %. Space
 arms and disarms with a stick device too.
 F2 switches flight controller, J and K tilt the camera down and up by 5
 degrees (it starts at 25), H and L narrow and widen its field of view by 5
-degrees (vertical, starts at 95), F switches a fisheye lens on and off, V changes
+degrees (vertical, starts at 95), F switches a fisheye lens on and off, B the look
+of a small camera (blur while turning, colour fringes, dark corners, noise,
+exposure that follows the scene), G richer light (light bouncing between
+surfaces and haze the sun shines through, at a cost in frame rate), V changes
 the view (on board, chase, from the ground at the spawn point; in the chase
 view drag with the left mouse button to look around the quad and use the
 wheel for distance), P pauses, Enter restarts the race, U, I and O show and

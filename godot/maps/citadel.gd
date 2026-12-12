@@ -12,6 +12,8 @@ extends Node3D
 ## roofs added on top of them are solid too.
 
 const Kit := preload("res://maps/course_kit.gd")
+const Land := preload("res://maps/citadel_land.gd")
+const Waterworks := preload("res://maps/citadel_water.gd")
 
 const STEP := 35.56
 const TIER_RADIUS := [470.0, 400.0, 335.0, 272.0, 210.0, 150.0, 88.0]
@@ -75,8 +77,10 @@ const FANCY_DIR := "res://maps/citadel/fancy/"
 const FANCY_SKIES := {
 	"morning": [FANCY_DIR + "sky_morning.hdr", 38.3, 8.1],
 	"noon": [FANCY_DIR + "sky_noon.hdr", 34.3, 48.0],
-	"golden": [FANCY_DIR + "sky_golden.hdr", 32.9, 12.7],
-	"dusk": [FANCY_DIR + "sky_dusk.hdr", 37.6, 2.1],
+	# The golden-hour sun is really 1 degree up and the dusk one has set:
+	# the light is held a little higher so shadows are not endless.
+	"golden": [FANCY_DIR + "sky_golden.hdr", 35.9, 5.0],
+	"dusk": [FANCY_DIR + "sky_dusk.hdr", 32.9, 2.5],
 }
 const FANCY_SUN_BEARING := 34.3
 const FANCY_SUN_ELEVATION := 48.0
@@ -90,6 +94,10 @@ var _roof_mat: ShaderMaterial
 var _rng := RandomNumberGenerator.new()
 var _gardens: Array[MeshInstance3D] = []
 var _means := {}
+const Houses := preload("res://maps/citadel_houses.gd")
+const Clutter := preload("res://maps/citadel_clutter.gd")
+var _houses: Houses
+var _land: Land
 
 
 func _ready() -> void:
@@ -106,17 +114,38 @@ func _ready() -> void:
 	set_meta("view_distance", 60000.0)
 
 	_build_sky_and_light()
+	# Before anything is dressed: the plain's roads, villages and walls are
+	# moved onto the shaped land.
+	_shaped_land().shape(model)
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		_dress(node as MeshInstance3D)
 	_build_mountain()
 	_build_range()
+	# The ground itself, the waterfall, canals, aqueducts and saddle farms.
+	Waterworks.new().build(self)
 	_build_battlements()
 	_build_tower_top()
+	_build_street_life()
 
 	_build_trees()
 	if race_course:
 		_build_course()
 	# The model's own "Spawn_..." nodes are the places to start from.
+
+
+## Height of the open land outside the city at (x, z), m. Anything placed
+## out there (trees, houses, props) stands on this: it is exactly the ground
+## that is drawn and collided with. Within 680 m of the centre it is the
+## greybox's level, -0.3. The shape comes from `citadel/land/land.bin`, see
+## `citadel_land.gd`.
+func land_height(x: float, z: float) -> float:
+	return _shaped_land().height(x, z)
+
+
+func _shaped_land() -> Land:
+	if _land == null:
+		_land = Land.new()
+	return _land
 
 
 func _noise_texture(frequency: float, normal_map: bool) -> NoiseTexture2D:
@@ -419,108 +448,22 @@ func _boxes(node: MeshInstance3D) -> Array:
 	return out
 
 
+## Houses from the blocks of one greybox mesh: see citadel_houses.gd, which
+## also builds the chimneys.
 func _build_houses(source: MeshInstance3D, boxes: Array, kind: String) -> void:
-	var style: Dictionary = STYLES[kind]
-	var tiles: Color = style["roof"]
-	var walls := SurfaceTool.new()
-	walls.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var roofs := SurfaceTool.new()
-	roofs.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for box in boxes:
-		var seed := _rng.randf()
-		var c: Vector3 = box["center"]
-		var a: Vector3 = box["long"]
-		var b: Vector3 = box["short"]
-		var ha: float = box["half_long"]
-		var hb: float = box["half_short"]
-		var eave: float = box["height"]
-		var big := hb > 8.0
-		var gable := not big and _rng.randf() < 0.55
-		var rise := hb * (0.5 if big else _rng.randf_range(0.62, 0.85))
-		var tint := tiles.lerp(tiles * Color(1.25, 1.1, 0.9), _rng.randf()).darkened(_rng.randf() * 0.25)
-		tint.a = 1.0
-		var ridge := Vector3(0.0, eave + rise, 0.0)
-		# Half-length of the ridge: full for a gable, shortened for a hip.
-		var hr := ha if gable else maxf(ha - hb, 0.0)
-		const OVER := 0.4
-
-		for side in [[b, hb, ha, true], [-b, hb, ha, true], [a, ha, hb, false], [-a, ha, hb, false]]:
-			var n: Vector3 = side[0]
-			var half: float = side[2]
-			var along := Vector3.UP.cross(n)
-			var run: float = side[1]
-			var base: Vector3 = c + n * run
-			var bl: Vector3 = base - along * half
-			var br: Vector3 = base + along * half
-			var up := Vector3(0.0, eave, 0.0)
-			var length := half * 2.0
-			var quad := [[bl, Vector2(0, 0)], [bl + up, Vector2(0, eave)], [br + up, Vector2(length, eave)],
-					[bl, Vector2(0, 0)], [br + up, Vector2(length, eave)], [br, Vector2(length, 0)]]
-			if not side[3] and gable:
-				quad.append_array([[bl + up, Vector2(0, eave)], [base + ridge, Vector2(half, eave + rise)], [br + up, Vector2(length, eave)]])
-			walls.set_normal(n)
-			walls.set_color(Color(seed, 0.0, 0.0))
-			walls.set_uv2(Vector2(length, eave))
-			for v in quad:
-				walls.set_uv(v[1])
-				walls.add_vertex(v[0])
-
-			# The roof slope above this wall.
-			roofs.set_color(tint)
-			var slope := Vector2(run, rise).length()
-			var roof_n: Vector3 = (n * rise + Vector3.UP * run).normalized()
-			var e_l: Vector3 = base + up + n * OVER - along * (half + OVER) - Vector3(0.0, OVER * rise / run, 0.0)
-			var e_r: Vector3 = e_l + along * (half + OVER) * 2.0
-			if side[3]:
-				var r_l := c + ridge - along * (hr + (OVER if gable else 0.0))
-				var r_r := c + ridge + along * (hr + (OVER if gable else 0.0))
-				var inset := half + OVER - hr - (OVER if gable else 0.0)
-				roofs.set_normal(roof_n)
-				for v in [[e_l, Vector2(0, 0)], [r_l, Vector2(inset, slope)], [r_r, Vector2(inset + 2.0 * hr, slope)],
-						[e_l, Vector2(0, 0)], [r_r, Vector2(inset + 2.0 * hr, slope)], [e_r, Vector2(2.0 * (half + OVER), 0)]]:
-					roofs.set_uv(v[1])
-					roofs.add_vertex(v[0])
-			elif not gable:
-				var apex := c + ridge + n * hr
-				roofs.set_normal(roof_n)
-				for v in [[e_l, Vector2(0, 0)], [apex, Vector2(half + OVER, slope)], [e_r, Vector2(2.0 * (half + OVER), 0)]]:
-					roofs.set_uv(v[1])
-					roofs.add_vertex(v[0])
-
-		# A chimney on most houses.
-		if not big and kind != "farms" and _rng.randf() < 0.8:
-			var at := c + a * _rng.randf_range(-0.7, 0.7) * hr + b * hb * 0.35 * (1.0 if _rng.randf() < 0.5 else -1.0)
-			_add_chimney(roofs, at + Vector3(0.0, eave + rise * 0.3, 0.0), a, b, rise * 0.7 + 1.1)
-
-	for pair in [[walls, _wall_mat(kind), true], [roofs, _roof_mat, false]]:
-		var inst := MeshInstance3D.new()
-		inst.mesh = pair[0].commit()
-		inst.material_override = pair[1]
-		inst.name = String(source.name).validate_node_name() + ("_walls" if pair[2] else "_roofs")
-		if pair[2]:
-			# The greybox block underneath is the collider for the walls.
-			inst.add_to_group("no_collision")
-		_dressing.add_child(inst)
-	source.visible = false
+	if _houses == null:
+		_houses = Houses.new(self)
+	_houses.build(source, boxes, kind)
 
 
-func _add_chimney(st: SurfaceTool, foot: Vector3, a: Vector3, b: Vector3, tall: float) -> void:
-	const HALF := 0.38
-	st.set_color(Color(0.0, 0.0, 0.0, 0.0))
-	st.set_uv(Vector2.ZERO)
-	var up := Vector3(0.0, tall, 0.0)
-	for n: Vector3 in [a, -a, b, -b]:
-		var along := Vector3.UP.cross(n)
-		var bl := foot + n * HALF - along * HALF
-		var br := foot + n * HALF + along * HALF
-		st.set_normal(n)
-		for v in [bl, bl + up, br + up, bl, br + up, br]:
-			st.add_vertex(v)
-	st.set_normal(Vector3.UP)
-	var top := foot + up
-	for v in [top - a * HALF - b * HALF, top - a * HALF + b * HALF, top + a * HALF + b * HALF,
-			top - a * HALF - b * HALF, top + a * HALF + b * HALF, top + a * HALF - b * HALF]:
-		st.add_vertex(v)
+## Once every house stands: the small things on the walls and in the streets.
+func _build_street_life() -> void:
+	if _houses == null:
+		return
+	_houses.finish()
+	var life := Clutter.new()
+	_dressing.add_child(life)
+	life.build(self, _houses)
 
 
 # --- Land --------------------------------------------------------------------
@@ -536,40 +479,12 @@ func _field_mat(crop: Color, rows: float, bare: float) -> ShaderMaterial:
 	return mat
 
 
-## Fields come as one mesh per crop. Split it into its plots (triangles that
-## share corners) and give each plot its own shade and row direction.
+## Fields come as one flat mesh per crop. They are not drawn as meshes: the
+## ground draws each plot itself, wherever the land has taken it (see
+## `citadel_land.gd` and `field.gdshader`). The meshes stay, hidden, for
+## whoever needs to know where the orchards are.
 func _dress_field(node: MeshInstance3D, crop: Color, rows: float, bare: float) -> void:
-	var faces := node.mesh.get_faces()
-	var plot_of := {}
-	var parent: Array[int] = []
-	var find := func(i: int) -> int:
-		while parent[i] != i:
-			parent[i] = parent[parent[i]]
-			i = parent[i]
-		return i
-	var ids := PackedInt32Array()
-	ids.resize(faces.size())
-	for i in faces.size():
-		var key := faces[i].snappedf(0.05)
-		if not plot_of.has(key):
-			plot_of[key] = parent.size()
-			parent.append(parent.size())
-		ids[i] = plot_of[key]
-	for t in faces.size() / 3:
-		var r0: int = find.call(ids[t * 3])
-		for k in [1, 2]:
-			var r: int = find.call(ids[t * 3 + k])
-			parent[r] = r0
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_normal(Vector3.UP)
-	for i in faces.size():
-		var plot: int = find.call(ids[i])
-		st.set_color(Color(fposmod(plot * 0.6180339, 1.0), fposmod(plot * 0.7548777, 1.0), 0.0))
-		st.add_vertex(faces[i])
-	node.mesh = st.commit()
-	node.material_override = _field_mat(crop, rows, bare)
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shaped_land().add_fields(node, crop, rows, bare)
 
 
 const MOUNTAIN_CENTRE := Vector2(-2300.0, 0.0)
@@ -676,7 +591,8 @@ func _build_range() -> void:
 			var ridge := (peaks.get_noise_2d(x, z) + 1.0) * 0.5
 			# Rises westward from the plain; lower beside the city's own mountain.
 			var rise := smoothstep(X1, -9000.0, x)
-			var h := rise * (300.0 + 2600.0 * pow(ridge, 1.3)) - 2.0
+			# On top of the land's own shape, so the foothills never dip under it.
+			var h := rise * (300.0 + 2600.0 * pow(ridge, 1.3)) - 2.0 + _shaped_land().lift(x, z)
 			vertices.append(Vector3(x, h, z))
 	var indices := PackedInt32Array()
 	for j in NZ:
@@ -875,171 +791,14 @@ func _build_tower_top() -> void:
 
 # --- Trees -------------------------------------------------------------------
 
-## A broadleaf tree one unit tall: a lumpy crown on a short trunk.
-func _broadleaf_mesh() -> ArrayMesh:
-	var ball := SphereMesh.new()
-	ball.radius = 0.5
-	ball.height = 1.0
-	ball.radial_segments = 9
-	ball.rings = 5
-	var lumps := FastNoiseLite.new()
-	lumps.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	lumps.frequency = 2.6
-	var arrays := ball.get_mesh_arrays()
-	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	for i in vertices.size():
-		var v := vertices[i] * (1.0 + 0.3 * lumps.get_noise_3dv(vertices[i]))
-		vertices[i] = Vector3(v.x * 0.95, v.y * 0.72 + 0.62, v.z * 0.95)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-	for i in indices:
-		# Darker underneath, as a crown is.
-		st.set_color(Color.WHITE.darkened(0.45 * (1.0 - smoothstep(0.35, 0.9, vertices[i].y))))
-		st.set_normal(normals[i])
-		st.add_vertex(vertices[i])
-	st.set_color(Color(0.5, 0.33, 0.22))
-	for k in 5:
-		var d0 := Vector3(cos(TAU * k / 5.0), 0.0, sin(TAU * k / 5.0))
-		var d1 := Vector3(cos(TAU * (k + 1) / 5.0), 0.0, sin(TAU * (k + 1) / 5.0))
-		for v in [[d0, 0.0], [d0, 0.4], [d1, 0.4], [d0, 0.0], [d1, 0.4], [d1, 0.0]]:
-			st.set_normal(v[0])
-			st.add_vertex(v[0] * 0.045 + Vector3(0.0, v[1], 0.0))
-	return st.commit()
-
-
-## A cypress one unit tall.
-func _cypress_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	const SIDES := 7
-	for k in SIDES:
-		var a0 := TAU * k / SIDES
-		var a1 := TAU * (k + 1) / SIDES
-		for part in [[0.0, 0.05, 0.25, 0.13], [0.25, 0.13, 1.0, 0.0]]:
-			var b0 := Vector3(cos(a0) * part[1], part[0], sin(a0) * part[1])
-			var b1 := Vector3(cos(a1) * part[1], part[0], sin(a1) * part[1])
-			var t0 := Vector3(cos(a0) * part[3], part[2], sin(a0) * part[3])
-			var t1 := Vector3(cos(a1) * part[3], part[2], sin(a1) * part[3])
-			for v in [[b0, a0], [t0, a0], [t1, a1], [b0, a0], [t1, a1], [b1, a1]]:
-				st.set_color(Color.WHITE.darkened(0.4 * (1.0 - v[0].y)))
-				st.set_normal(Vector3(cos(v[1]), 0.15, sin(v[1])).normalized())
-				st.add_vertex(v[0])
-	return st.commit()
-
-
-## A random point inside a triangle.
-func _point_in(a: Vector3, b: Vector3, c: Vector3) -> Vector3:
-	var u := _rng.randf()
-	var v := _rng.randf()
-	if u + v > 1.0:
-		u = 1.0 - u
-		v = 1.0 - v
-	return a + (b - a) * u + (c - a) * v
-
-
+## Trees, hedges and ground cover: `citadel_plants.gd` says where they grow
+## and `vegetation.gd` draws them. A child of the map itself, since it also
+## holds the solid trunks.
 func _build_trees() -> void:
-	# Each entry: [position, height, width, colour].
-	var broadleaf := []
-	var cypress := []
-	var green := func(light: float) -> Color:
-		return Color(0.035, 0.08, 0.025).lerp(Color(0.09, 0.14, 0.04), light * _rng.randf()).darkened(_rng.randf() * 0.2)
-
-	# Orchards, near enough to the city to be seen from it.
-	var orchards := model.find_child("flat_orchard", true, false) as MeshInstance3D
-	if orchards:
-		var faces := orchards.mesh.get_faces()
-		for t in faces.size() / 3:
-			var a := faces[t * 3]
-			var b := faces[t * 3 + 1]
-			var c := faces[t * 3 + 2]
-			if ((a + b + c) / 3.0).length() > 5000.0:
-				continue
-			var area := (b - a).cross(c - a).length() * 0.5
-			for k in int(area / 170.0):
-				var size := _rng.randf_range(4.0, 6.0)
-				broadleaf.append([_point_in(a, b, c), size, size * 1.1, green.call(1.0)])
-
-	# Willows and alders along the streams.
-	var rills := model.find_child("flat_rills", true, false) as MeshInstance3D
-	if rills:
-		var faces := rills.mesh.get_faces()
-		for t in faces.size() / 3:
-			var a := faces[t * 3]
-			var b := faces[t * 3 + 1]
-			var c := faces[t * 3 + 2]
-			if ((a + b + c) / 3.0).length() > 7000.0:
-				continue
-			var longest := maxf((b - a).length(), maxf((c - b).length(), (a - c).length()))
-			for k in int(longest / 30.0):
-				var p := _point_in(a, b, c)
-				var away := Vector3(_rng.randf_range(-1.0, 1.0), 0.0, _rng.randf_range(-1.0, 1.0)).normalized()
-				var size := _rng.randf_range(8.0, 15.0)
-				broadleaf.append([p + away * _rng.randf_range(7.0, 16.0), size, size * 0.9, green.call(0.6)])
-
-	# Shade trees by farmsteads and village houses.
-	for mesh_name in ["farmsteads", "village_houses"]:
-		var houses := model.find_child(mesh_name, true, false) as MeshInstance3D
-		if houses == null:
-			continue
-		for box in _boxes(houses):
-			var c: Vector3 = box["center"]
-			if c.length() > 7000.0 or _rng.randf() > 0.6:
-				continue
-			var away := Vector3(_rng.randf_range(-1.0, 1.0), 0.0, _rng.randf_range(-1.0, 1.0)).normalized()
-			var size := _rng.randf_range(9.0, 16.0)
-			broadleaf.append([c + away * (box["half_long"] + _rng.randf_range(6.0, 14.0)), size, size, green.call(0.8)])
-
-	# Cypresses in the city's gardens.
-	for garden in _gardens:
-		var faces := garden.mesh.get_faces()
-		for t in faces.size() / 3:
-			var a := garden.global_transform * faces[t * 3]
-			var b := garden.global_transform * faces[t * 3 + 1]
-			var c := garden.global_transform * faces[t * 3 + 2]
-			if absf((b - a).cross(c - a).normalized().y) < 0.9:
-				continue
-			var area := (b - a).cross(c - a).length() * 0.5
-			for k in maxi(int(area / 45.0), 1):
-				var size := _rng.randf_range(7.0, 11.0)
-				cypress.append([_point_in(a, b, c), size, size * 1.1, Color(0.035, 0.08, 0.035).darkened(_rng.randf() * 0.3)])
-
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://maps/shaders/tree.gdshader")
-	for pair in [[broadleaf, _broadleaf_mesh(), "Trees"], [cypress, _cypress_mesh(), "Cypresses"]]:
-		var trees: Array = pair[0]
-		if trees.is_empty():
-			continue
-		var mesh: ArrayMesh = pair[1]
-		mesh.surface_set_material(0, mat)
-		# In blocks, so far ones can be dropped.
-		var blocks := {}
-		for tree in trees:
-			var key := Vector2i((Vector2(tree[0].x, tree[0].z) / 1000.0).floor())
-			if not blocks.has(key):
-				blocks[key] = []
-			blocks[key].append(tree)
-		var group := Node3D.new()
-		group.name = pair[2]
-		group.add_to_group("no_collision")
-		_dressing.add_child(group)
-		for key in blocks:
-			var block: Array = blocks[key]
-			var mm := MultiMesh.new()
-			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.use_colors = true
-			mm.mesh = mesh
-			mm.instance_count = block.size()
-			for i in block.size():
-				var tree: Array = block[i]
-				var basis := Basis(Vector3.UP, _rng.randf() * TAU) * Basis.from_scale(Vector3(tree[2], tree[1], tree[2]))
-				mm.set_instance_transform(i, Transform3D(basis, tree[0]))
-				mm.set_instance_color(i, tree[3])
-			var inst := MultiMeshInstance3D.new()
-			inst.multimesh = mm
-			inst.visibility_range_end = 6000.0
-			group.add_child(inst)
+	var plants: Node3D = preload("res://maps/citadel_plants.gd").new()
+	plants.name = "Vegetation"
+	add_child(plants)
+	plants.grow(self)
 
 
 # --- Race course -------------------------------------------------------------

@@ -8,6 +8,8 @@ uniform vec3 shallow : source_color = vec3(0.08, 0.36, 0.36);
 uniform vec3 deep : source_color = vec3(0.01, 0.07, 0.11);
 /// Off for water that is a flat sheet laid on the ground: no depth to read.
 uniform bool shoreline = true;
+/// Which way and how fast the surface drifts, m/s (x, z): for canals and streams.
+uniform vec2 flow = vec2(0.0);
 
 varying vec3 wpos;
 
@@ -16,7 +18,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec2 uv = wpos.xz;
+	vec2 uv = wpos.xz - flow * TIME;
 	vec3 n1 = texture(ripples, uv * 0.045 + TIME * vec2(0.011, 0.006)).rgb;
 	vec3 n2 = texture(ripples, uv * 0.17 - TIME * vec2(0.013, 0.019)).rgb;
 	vec3 n3 = texture(ripples, uv * 0.011 + TIME * vec2(-0.002, 0.003)).rgb;
