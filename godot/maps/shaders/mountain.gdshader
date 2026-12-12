@@ -15,6 +15,7 @@ uniform vec3 rock_mean = vec3(0.5);
 uniform float rock_size = 55.0;
 
 #include "surface.gdshaderinc"
+#include "clouds.gdshaderinc"
 
 varying vec3 wpos;
 varying vec3 wnormal;
@@ -55,7 +56,7 @@ void fragment() {
 			* (1.0 - smoothstep(steep, steep + 0.24, slope + (n_fine - 0.5) * 0.15));
 	col = mix(col, vec3(0.86, 0.89, 0.94), snow);
 
-	ALBEDO = col;
+	ALBEDO = col * cloud_light(wpos);
 	if (fancy) {
 		// Snow lies smooth over the rock.
 		bump = normalize(mix(bump, vec3(0.0, 0.0, 1.0), max(snow * 0.85, smoothstep(6000.0, 20000.0, dist))));

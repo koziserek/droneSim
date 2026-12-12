@@ -5,6 +5,9 @@ extends "res://maps/vegetation.gd"
 ## flowers and crops on the open land. `vegetation.gd` does the drawing.
 
 const Land := preload("res://maps/citadel_land.gd")
+const Waterworks := preload("res://maps/citadel_water.gd")
+## Tint of the white tree's leaves: far over white, to bleach the green.
+const WHITE_LEAVES := Color(4.2, 2.5, 10.0)
 
 ## Nothing is planted on the open land nearer the city than this, to keep
 ## the gate and the walls clear.
@@ -24,6 +27,8 @@ const STREETS := [429.0, 364.0, 301.0, 239.0, 179.0, 117.0]
 const LANE := 8.0
 
 var _map: Node3D
+## Every house and other block of the map, see citadel_houses.gd.
+var _houses: RefCounted
 var _land: Land
 ## Triangles of road and stream: cell -> [[a, b, c (x, z)], ...].
 var _ways := {}
@@ -40,24 +45,23 @@ var _shore := -INF
 func grow(map: Node3D) -> void:
 	_map = map
 	_land = map._shaped_land()
+	_houses = map.get("_houses")
 	height_at = _land.height
 	cover_at = _cover
 	_shore = _land.river_level + 1.0
 	var model: Node3D = map.model
 	_rng.seed = 3
-	var plot_map: Image = _land._plot_map
 	_uses.resize(Land.PLOT_COLUMNS * Land.PLOT_RINGS)
 	for ring in Land.PLOT_RINGS:
 		for column in Land.PLOT_COLUMNS:
-			_uses[ring * Land.PLOT_COLUMNS + column] = plot_map.get_pixel(column, ring).r8
+			_uses[ring * Land.PLOT_COLUMNS + column] = _land.plot_use(column, ring)
 
 	# What covers the ground. Grass and grain are given the colour of the
 	# ground they stand on, which field.gdshader draws in these colours.
 	var crops := {"": Color(0.17, 0.20, 0.085).srgb_to_linear()}
 	for use in Land.PLOT_USES.size():
-		var crop: Vector3 = _land._plot_crop[use]
 		if use > 0:
-			crops[Land.PLOT_USES[use]] = Color(crop.x, crop.y, crop.z)
+			crops[Land.PLOT_USES[use]] = _land.crop_colour(use)
 	var flowers := Color(0.6, 0.6, 0.6)
 	var daisies := {"tile": Cover.DAISY, "share": 1.6, "tall": [0.28, 0.45], "wide": 1.1, "patchy": true, "tint": flowers}
 	var poppies := {"tile": Cover.POPPY, "share": 1.2, "tall": [0.35, 0.6], "wide": 1.0, "patchy": true, "reach": 95.0, "tint": flowers}
@@ -103,6 +107,8 @@ func grow(map: Node3D) -> void:
 	_plant_streams(model)
 	_plant_farms(model)
 	_plant_gardens(map._gardens, lawn)
+	# The white tree in the court of the fountain: old, broad and pale.
+	plant(&"oak", Waterworks.WHITE_TREE + Vector3(0.0, 0.4, 0.0), 8.5, 9.5, WHITE_LEAVES)
 	commit()
 
 
@@ -136,7 +142,9 @@ func _on_ring(r: float, along: float, count: int) -> Vector2:
 
 
 ## What covers open ground at (x, z), for `cover_at`: nothing in the city,
-## on the mountain, on roads, in streams or under the river.
+## on the mountain, on roads, in streams, under the river, or inside a
+## building or within a metre of its walls. Trees and hedges keep off
+## wherever this says nothing grows.
 func _cover(x: float, z: float) -> int:
 	var d := x * x + z * z
 	if d < 480.0 * 480.0 or Vector2(x, z).distance_squared_to(MOUNTAIN_CENTRE) < MOUNTAIN_FOOT * MOUNTAIN_FOOT:
@@ -145,7 +153,10 @@ func _cover(x: float, z: float) -> int:
 	for way in _ways.get(Vector2i((p / INDEX_CELL).floor()), []):
 		if Geometry2D.point_is_inside_triangle(p, way[0], way[1], way[2]):
 			return -1
-	if _land.height(x, z) < _shore:
+	var h := _land.height(x, z)
+	if h < _shore:
+		return -1
+	if _houses != null and _houses.inside_block(Vector3(x, h + 1.0, z), {}, 1.0):
 		return -1
 	var plot := _plot(x, z)
 	return _use_cover[plot[0]] if plot[1] > 0.0 else _rough

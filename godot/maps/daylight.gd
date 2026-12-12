@@ -33,6 +33,17 @@ const LOOKS := {
 }
 
 
+## How dark the shadows of clouds lie on the land at each time (0: a clear
+## sky), see shaders/clouds.gdshaderinc. A map says otherwise in its
+## metadata `cloud_shadows`: {time: darkness}.
+const CLOUD_SHADOWS := {"default": 0.4, "morning": 0.35, "noon": 0.45, "golden": 0.3, "dusk": 0.15}
+
+
+static func cloud_shadows(map: Node, time: String) -> float:
+	var own: Dictionary = map.get_meta("cloud_shadows", {})
+	return own.get(time, CLOUD_SHADOWS.get(time, 0.4))
+
+
 ## Set `map` to the time of day `time` (a key of `NAMES`).
 static func apply(map: Node, time: String) -> void:
 	if not LOOKS.has(time):

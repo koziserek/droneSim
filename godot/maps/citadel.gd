@@ -117,6 +117,11 @@ func _ready() -> void:
 	# Before anything is dressed: the plain's roads, villages and walls are
 	# moved onto the shaped land.
 	_shaped_land().shape(model)
+	if race_course:
+		# The lap runs down the middle of tier 1's street, and the market at
+		# bearing 14 has its fountain there: it moves to the square's inner side.
+		for node: Node3D in model.find_children("T1-FTN-1 *", "MeshInstance3D", true, false):
+			node.global_position += _on_ring(14.0, -11.0, 0.0)
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		_dress(node as MeshInstance3D)
 	_build_mountain()
@@ -231,6 +236,8 @@ func _build_sky_and_light() -> void:
 		var panorama := PanoramaSkyMaterial.new()
 		panorama.panorama = load(FANCY_DIR + "sky_noon.hdr")
 		set_meta("skies", FANCY_SKIES)
+		# The golden-hour and dusk photographs are of clear skies.
+		set_meta("cloud_shadows", {"default": 0.45, "morning": 0.3, "noon": 0.45, "golden": 0.0, "dusk": 0.0})
 		sky.sky_material = panorama
 	sky.radiance_size = Sky.RADIANCE_SIZE_256
 
@@ -385,15 +392,15 @@ func _dress(node: MeshInstance3D) -> void:
 			node.visible = false
 			node.add_to_group("no_collision")
 		"flat_grain":
-			_dress_field(node, Color(0.40, 0.36, 0.19), 1.6, 0.12)
+			_dress_field(node, Color(0.40, 0.36, 0.19), 0.45, 0.10)
 		"flat_spring":
-			_dress_field(node, Color(0.15, 0.24, 0.07), 2.4, 0.35)
+			_dress_field(node, Color(0.15, 0.24, 0.07), 0.75, 0.30)
 		"flat_fallow":
-			_dress_field(node, Color(0.20, 0.17, 0.10), 3.0, 0.5)
+			_dress_field(node, Color(0.20, 0.17, 0.10), 0.9, 0.45)
 		"flat_pasture":
 			_dress_field(node, Color(0.12, 0.185, 0.06), 0.0, 0.0)
 		"flat_garden":
-			_dress_field(node, Color(0.09, 0.22, 0.06), 4.0, 0.6)
+			_dress_field(node, Color(0.09, 0.22, 0.06), 1.2, 0.5)
 		"flat_orchard":
 			_dress_field(node, Color(0.11, 0.17, 0.06), 0.0, 0.0)
 		_:
@@ -437,7 +444,7 @@ func _boxes(node: MeshInstance3D) -> Array:
 		var short: Vector3 = foot[0] - c0
 		var long: Vector3 = foot[1] - c0
 		var height: float = corners[7].y - c0.y
-		if height < 1.5 or short.length() < 1.0 or absf(short.normalized().dot(long.normalized())) > 0.05:
+		if height < 1.5 or short.length() < 1.0 or absf(short.normalized().dot(long.normalized())) > 0.09:
 			return []
 		out.append({
 			"center": (c0 + foot[2]) * 0.5,
@@ -825,12 +832,14 @@ static func _along_ring(bearing: float) -> Vector2:
 ##
 ## Each entry is [kind, where it stands, direction of flight (x, z)].
 ## The start is just ahead of spawn point 2.
-func _build_course() -> void:
+## The lap, piece by piece: [kind, place, direction flown (x, z)]. The
+## street dressing reads this too, to keep the lap clear (citadel_houses.gd).
+func course_layout() -> Array:
 	var t1 := 0.0
 	var t3 := STEP * 2.0
 	var t6 := STEP * 5.0
 	var t7 := STEP * 6.0
-	var layout := [
+	return [
 		["arch", Vector3(360.0, t7, 0.0), Vector2(1, 0)],
 		["gate", Vector3(488.0, t1, 0.0), Vector2(-1, 0)],
 		["gate", _on_ring(22.0, 429.0, t1), _along_ring(22.0)],
@@ -848,6 +857,10 @@ func _build_course() -> void:
 		# Behind the tower.
 		["gate", Vector3(-77.0, t7, 0.0), Vector2(0, 1)],
 	]
+
+
+func _build_course() -> void:
+	var layout := course_layout()
 	var course := Node3D.new()
 	course.name = "Course"
 	add_child(course)

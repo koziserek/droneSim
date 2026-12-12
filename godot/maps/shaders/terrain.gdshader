@@ -7,6 +7,7 @@ uniform sampler2D detail_normal : hint_normal, repeat_enable, filter_linear_mipm
 uniform float water_level = -2.0;
 uniform float field_radius = 75.0;
 
+#include "clouds.gdshaderinc"
 varying vec3 wpos;
 varying vec3 wnormal;
 
@@ -49,7 +50,7 @@ void fragment() {
 	vec3 mown = mix(vec3(0.085, 0.16, 0.03), vec3(0.115, 0.195, 0.04), stripe) * (0.88 + 0.12 * n_fine + 0.12 * n_grain);
 	col = mix(col, mown, field * (1.0 - rock_m));
 
-	ALBEDO = col;
+	ALBEDO = col * cloud_light(wpos);
 	ROUGHNESS = mix(0.95, 0.55, snow);
 	SPECULAR = 0.25;
 	float near = 1.0 - smoothstep(60.0, 250.0, length(wpos - CAMERA_POSITION_WORLD));

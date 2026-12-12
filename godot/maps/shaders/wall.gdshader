@@ -41,6 +41,7 @@ uniform vec3 face_mean = vec3(0.5);
 uniform float face_size = 2.0;
 
 #include "surface.gdshaderinc"
+#include "clouds.gdshaderinc"
 
 /// How far the glass, a door and a shop's inner face sit behind the wall face, m.
 const float WINDOW_DEPTH = 0.17;
@@ -399,7 +400,7 @@ void fragment() {
 		}
 	}
 
-	ALBEDO = col;
+	ALBEDO = col * cloud_light(wpos);
 	ROUGHNESS = rough;
 	SPECULAR = gloss;
 	if (what == 1) {

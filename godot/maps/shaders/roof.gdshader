@@ -15,6 +15,7 @@ uniform vec3 tile_mean = vec3(0.5);
 uniform float tile_size = 2.5;
 
 #include "surface.gdshaderinc"
+#include "clouds.gdshaderinc"
 
 varying vec3 wpos;
 
@@ -65,7 +66,7 @@ void fragment() {
 		col = mix(col, vec3(0.30, 0.31, 0.20), smoothstep(0.58, 0.8, n) * 0.35);
 		col *= 0.85 + 0.3 * texture(noise_tex, wpos.xz * 0.011).r;
 	}
-	ALBEDO = col;
+	ALBEDO = col * cloud_light(wpos);
 	ROUGHNESS = 0.75;
 	SPECULAR = 0.3;
 	if (tiled) {

@@ -68,6 +68,8 @@ func build(to: Node3D) -> void:
 	for k in 3:
 		_beds.append(_begin())
 	_build_waterfall()
+	_build_header_tank()
+	_build_court_fountain()
 	_build_canals()
 	_build_rampart_channel()
 	_build_arcade(-169.45, -2.4, [-155.0, -118.0, -72.0, -35.0], "south")
@@ -101,7 +103,7 @@ func _build_ground() -> void:
 	if rills:
 		var mat := (rills.material_override as ShaderMaterial).duplicate() as ShaderMaterial
 		mat.set_shader_parameter("flow", Vector2(0.9, 0.0))
-		mat.set_shader_parameter("shallow", Color(0.12, 0.33, 0.36))
+		mat.set_shader_parameter("shallow", Color(0.10, 0.24, 0.24))
 		rills.material_override = mat
 
 
@@ -263,8 +265,8 @@ func _finish() -> void:
 	water.shader = preload("res://maps/shaders/water.gdshader")
 	water.set_shader_parameter("ripples", map.call("_noise_texture", 0.05, true))
 	water.set_shader_parameter("shoreline", false)
-	water.set_shader_parameter("shallow", Color(0.14, 0.42, 0.44))
-	water.set_shader_parameter("deep", Color(0.03, 0.16, 0.20))
+	water.set_shader_parameter("shallow", Color(0.10, 0.22, 0.20))
+	water.set_shader_parameter("deep", Color(0.03, 0.09, 0.09))
 	water.set_shader_parameter("flow", Vector2(0.8, 0.0))
 	_add(_water, "Channel_water", water, false, false)
 
@@ -331,6 +333,100 @@ func _build_waterfall() -> void:
 	path.append(Vector3(FACE_X + 0.6, SADDLE + WATER_DEPTH + 0.05, 0.0))
 	widths.append(13.0)
 	_fall(path, widths, Vector3(0.0, 0.0, 1.0), 1.6)
+
+
+## The header tank for tiers 6 and 7, on the mountain north of the stream,
+## and the leat that fills it from higher up the stream. The greybox has it
+## as a bare block that the mountain's real surface leaves partly in the air.
+func _build_header_tank() -> void:
+	const AT := Vector2(-840.0, -50.0)
+	const HALF := Vector2(8.0, 6.0)
+	for block: MeshInstance3D in map.get_node("Model").find_children("W-HEADER*", "MeshInstance3D", true, false):
+		block.visible = false
+		block.add_to_group("no_collision")
+	var low := INF
+	var high := -INF
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			var y := _mountain_y(AT.x + sx * HALF.x, AT.y + sz * HALF.y)
+			low = minf(low, y)
+			high = maxf(high, y)
+	var top := high + 3.0
+	_castellum(Vector3(AT.x, low - 2.0, AT.y), Vector3(1.0, 0.0, 0.0), HALF.x, HALF.y, top - low + 2.0)
+	# The leat: a walled trough from the stream to the tank's uphill end,
+	# falling gently, on a wall where the ground drops away under it.
+	var from_x := AT.x - 8.0
+	var from := Vector3.ZERO
+	while from_x > -1100.0:
+		var sway := 7.0 * sin((from_x + 760.0) / 41.0)
+		from = Vector3(from_x, _mountain_y(from_x, sway) + 0.2, sway - 4.0)
+		if from.y > top + 3.0:
+			break
+		from_x -= 2.0
+	var to := Vector3(AT.x - HALF.x + 1.0, top - 0.6, AT.y + HALF.y)
+	var pieces := maxi(1, ceili(from.distance_to(to) / 4.0))
+	var dir := (to - from).normalized()
+	var side := Vector3(-dir.z, 0.0, dir.x).normalized()
+	var path := PackedVector3Array()
+	var widths := PackedFloat32Array()
+	for k in pieces:
+		var a := from.lerp(to, float(k) / pieces)
+		var b := from.lerp(to, float(k + 1) / pieces)
+		var foot := minf(_mountain_y(a.x, a.z), _mountain_y(b.x, b.z)) - 1.5
+		for s: float in [-1.0, 1.0]:
+			var a0: Vector3 = a + side * s * 0.6
+			var a1: Vector3 = a + side * s * 1.1
+			var b0: Vector3 = b + side * s * 0.6
+			var b1: Vector3 = b + side * s * 1.1
+			_solid(_stone, [Vector3(a0.x, foot, a0.z), Vector3(a1.x, foot, a1.z), Vector3(b1.x, foot, b1.z), Vector3(b0.x, foot, b0.z)],
+					[a0 + Vector3(0.0, 0.45, 0.0), a1 + Vector3(0.0, 0.45, 0.0), b1 + Vector3(0.0, 0.45, 0.0), b0 + Vector3(0.0, 0.45, 0.0)])
+		var l: Vector3 = a - side * 0.6
+		var r: Vector3 = a + side * 0.6
+		var l2: Vector3 = b - side * 0.6
+		var r2: Vector3 = b + side * 0.6
+		_solid(_stone, [Vector3(l.x, foot, l.z), Vector3(r.x, foot, r.z), Vector3(r2.x, foot, r2.z), Vector3(l2.x, foot, l2.z)],
+				[l - Vector3(0.0, 0.3, 0.0), r - Vector3(0.0, 0.3, 0.0), r2 - Vector3(0.0, 0.3, 0.0), l2 - Vector3(0.0, 0.3, 0.0)])
+		path.append(a + Vector3(0.0, 0.1, 0.0))
+		widths.append(1.2)
+	path.append(to + Vector3(0.0, 0.1, 0.0))
+	widths.append(1.2)
+	_fall(path, widths, side)
+
+
+## The fountain of the citadel's court, and the bed the white tree stands in
+## (the tree itself is planted by citadel_plants.gd, at WHITE_TREE). The
+## greybox has both as a post with a ball on it.
+const COURT_FOUNTAIN := Vector3(32.0, STEP * 6.0, 0.0)
+const WHITE_TREE := Vector3(23.0, STEP * 6.0, 0.0)
+
+func _build_court_fountain() -> void:
+	for block: MeshInstance3D in map.get_node("Model").find_children("T7-FOUNTAIN*", "MeshInstance3D", true, false):
+		block.visible = false
+		block.add_to_group("no_collision")
+	# An eight-sided basin with a pillar and a bowl; a round kerb for the tree.
+	for ring: Array in [[COURT_FOUNTAIN, 3.2, 3.7, 0.75], [WHITE_TREE, 2.2, 2.6, 0.45]]:
+		var c: Vector3 = ring[0]
+		for k in 8:
+			var a0 := TAU * (k - 0.5) / 8.0
+			var a1 := TAU * (k + 0.5) / 8.0
+			var d0 := Vector3(cos(a0), 0.0, sin(a0))
+			var d1 := Vector3(cos(a1), 0.0, sin(a1))
+			var up := Vector3(0.0, ring[3], 0.0)
+			_solid(_stone, [c + d0 * ring[1], c + d0 * ring[2], c + d1 * ring[2], c + d1 * ring[1]],
+					[c + d0 * ring[1] + up, c + d0 * ring[2] + up, c + d1 * ring[2] + up, c + d1 * ring[1] + up])
+			if c == COURT_FOUNTAIN:
+				_quad(_water, c + up * 0.8, c + d0 * ring[1] + up * 0.8, c + d1 * ring[1] + up * 0.8, c + up * 0.8, Vector3.UP)
+			else:
+				_beds[2].set_color(Color(0.5, 0.5, 0.0))
+				_quad(_beds[2], c + up * 0.9, c + d0 * ring[1] + up * 0.9, c + d1 * ring[1] + up * 0.9, c + up * 0.9, Vector3.UP)
+	_block(_stone, COURT_FOUNTAIN, Vector3(1.0, 0.0, 0.0), 0.35, 0.35, 2.3)
+	_block(_stone, COURT_FOUNTAIN + Vector3(0.0, 2.3, 0.0), Vector3(1.0, 0.0, 0.0), 0.9, 0.9, 0.25)
+	# Water spilling from the bowl on four sides.
+	for k in 4:
+		var d := Vector3(1.0, 0.0, 0.0).rotated(Vector3.UP, k * PI * 0.5)
+		var lip := COURT_FOUNTAIN + d * 0.92 + Vector3(0.0, 2.5, 0.0)
+		_fall(PackedVector3Array([lip, lip + d * 0.12 - Vector3(0.0, 0.9, 0.0), lip + d * 0.18 - Vector3(0.0, 1.9, 0.0)]),
+				PackedFloat32Array([0.22, 0.2, 0.18]), Vector3(-d.z, 0.0, d.x), 0.0, d)
 
 
 # --- Channels on the saddle --------------------------------------------------

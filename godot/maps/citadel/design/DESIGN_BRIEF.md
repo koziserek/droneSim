@@ -203,7 +203,7 @@ The out-wall encloses about 24,431 ha; the rest is the city, the mountain's foot
 | W-CANAL | Canal along the south edge of the saddle | water | dressed | 1 | -748, 152, 46 | 534 x 8 x 1 | -176 | Open channel, 8 m wide and 0.6 m deep between stone banks, water at 152.6 m. Sluices on its south bank feed the terraces and the south aqueduct. Five slab bridges. |
 | W-DIVIDE | Dividing basin at the city end of the canal | water | dressed | 1 | -205, 152, 47 | 18 x 14 x 1 | -167 | Where the canal ends. The high channel leaves from its south side. |
 | W-FALL | Waterfall on the mountain | water | dressed | 1 | -1128, 567, -0 | 370 x 13 x 415 | 180 | A stream from high on the east flank: down the steep upper face, a pool on the shelf at 300 m, then the last 150 m to the saddle. 4 m wide at the top, 13 m at the foot. |
-| W-HEADER | Spring intake and header tank | water | greybox | 1 | -840, 248, -50 | 16 x 12 x 5 | 177 | For tiers 6 and 7 only. Must stand at least 243 m above the gate level, 30 m above the citadel fountain. Its intake from the waterfall's stream, 45 m to the south, is not modelled. |
+| W-HEADER | Spring intake and header tank | water | greybox | 1 | -840, 248, -50 | 16 x 12 x 5 | 177 | For tiers 6 and 7 only. Must stand at least 243 m above the gate level, 30 m above the citadel fountain. The dressing (citadel_water.gd) builds it as a stone tank set into the slope, filled by a leat from the waterfall's stream. |
 | W-SIPHON | Pressure main along the saddle | water | greybox | 1 | -840, 152, -50 | 690 x 2 x 2 | 177 | Stone-cased pipe to tiers 6 and 7, about 90 m of head at its lowest point. It lies where the leat runs, so the dressing hides this block: the pipe is taken to be inside the leat's north bank. |
 
 ### Priority 2

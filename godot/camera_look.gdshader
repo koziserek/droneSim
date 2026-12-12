@@ -1,6 +1,7 @@
 shader_type canvas_item;
 // The look of footage from a small camera on a quad, laid over the finished
-// picture: blur from the camera turning during each exposure, colour
+// picture: blur from the camera turning and moving during each exposure
+// (the ground rushing by when low and fast), colour
 // fringes and darkening towards the corners from a cheap wide lens, and
 // sensor noise. Exposure that adapts to the scene is set on the camera, not
 // here.
@@ -8,6 +9,12 @@ shader_type canvas_item;
 uniform sampler2D screen : hint_screen_texture, repeat_disable, filter_linear;
 /// How fast the camera is turning, rad/s, about its own right, up and back axes.
 uniform vec3 turning = vec3(0.0);
+/// How fast the camera is moving, m/s, along the same axes, and which way is
+/// down for it. What it sees is taken to be level ground `height` m below:
+/// a canvas shader cannot read how far away things really are.
+uniform vec3 moving = vec3(0.0);
+uniform vec3 down = vec3(0.0, -1.0, 0.0);
+uniform float height = 400.0;
 /// How long the shutter is open, s.
 uniform float shutter = 0.008;
 /// Tangent of half the vertical field of view, and width / height.
@@ -29,6 +36,11 @@ void fragment() {
 	// Where the same thing was on screen when the shutter opened: the
 	// scene appears to turn against the camera.
 	vec3 before = ray + cross(turning, ray) * shutter;
+	// And slid past, by more the nearer it is. Above the horizon is sky.
+	float fall = dot(ray, down);
+	if (fall > 0.01) {
+		before += moving * shutter * fall / max(height, 0.3);
+	}
 	vec2 was = before.xy / max(-before.z, 0.05);
 	vec2 smear = (was - p) / (vec2(aspect, -1.0) * half_tan) * 0.5;
 	// Longer smears than this say nothing more and cost detail everywhere.
@@ -39,8 +51,11 @@ void fragment() {
 	vec2 split = from_centre * dot(from_centre, from_centre) * fringe / vec2(aspect, 1.0) * 4.0;
 	vec3 colour = vec3(0.0);
 	const int TAPS = 7;
+	float jitter = hash(FRAGCOORD.xy * 0.71 + fract(TIME) * 37.1);
 	for (int i = 0; i < TAPS; i++) {
-		vec2 uv = SCREEN_UV + smear * (float(i) / float(TAPS - 1));
+		// Each pixel samples the smear at its own offsets, so that a long
+		// smear shows as grain and not as seven copies of the picture.
+		vec2 uv = SCREEN_UV + smear * ((float(i) + jitter) / float(TAPS));
 		colour.r += texture(screen, uv + split).r;
 		colour.g += texture(screen, uv).g;
 		colour.b += texture(screen, uv - split).b;

@@ -582,7 +582,7 @@ node = landmark("W-HEADER", "Spring intake and header tank", "water", "Water_sup
 box(node, hx, 50, mountain_z(hx, 50.0) - 4, 16, 12, 9)
 item("W-HEADER", "Spring intake and header tank", "water", 0, (hx, 50, mountain_z(hx, 50.0)), (16, 12, 5), 0, priority=1, node=node,
      notes=f"For tiers 6 and 7 only. Must stand at least {HEADER_Z:.0f} m above the gate level, 30 m above the citadel fountain. "
-           "Its intake from the waterfall's stream, 45 m to the south, is not modelled.")
+           "The dressing (citadel_water.gd) builds it as a stone tank set into the slope, filled by a leat from the waterfall's stream.")
 node = landmark("W-SIPHON", "Siphon main along the saddle", "water", "Water_supply")   # the node keeps its first name
 box(node, (hx - R[5]) / 2, 50, SADDLE_Z, -R[5] - hx, 2.4, 1.8)
 item("W-SIPHON", "Pressure main along the saddle", "water", 0, (hx, 50, SADDLE_Z), (-R[5] - hx, 2.4, 1.8), 0, priority=1, node=node,

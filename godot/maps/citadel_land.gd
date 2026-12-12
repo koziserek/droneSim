@@ -230,13 +230,15 @@ func _face(out: PackedVector3Array, a: Vector3, b: Vector3, c: Vector3, d: Vecto
 ## Move a mesh onto the land. Each separate solid in it (a house, a mill, a
 ## quay) is lowered or raised whole, to where its lowest corner meets the
 ## ground. Things under 1.8 m high (yards, pens, sheepfolds) follow the ground
-## instead.
+## instead, and are split off into a mesh of their own beside this one
+## ("..._yards"), which leaves a mesh of houses nothing but whole blocks.
 func _settle(node: MeshInstance3D) -> void:
 	var xf := node.global_transform
 	var faces := node.mesh.get_faces()
 	for i in faces.size():
 		faces[i] = xf * faces[i]
 	var out := PackedVector3Array()
+	var yards := PackedVector3Array()
 	# Solids: triangles that share corners.
 	var solid_of := {}
 	var parent: Array[int] = []
@@ -272,13 +274,25 @@ func _settle(node: MeshInstance3D) -> void:
 		var r: int = find.call(ids[t * 3])
 		if high[r] - low[r] < 1.8:
 			# Low and long (a yard, a pen, a fold's wall): follows the ground.
-			_drape(faces, t * 3, t * 3 + 3, out)
+			_drape(faces, t * 3, t * 3 + 3, yards)
 		else:
 			for k in 3:
 				out.append(faces[t * 3 + k] + Vector3(0.0, rise[r], 0.0))
 	var inverse := xf.affine_inverse()
+	if out.is_empty():
+		out = yards
+		yards = PackedVector3Array()
 	for i in out.size():
 		out[i] = inverse * out[i]
+	if not yards.is_empty():
+		for i in yards.size():
+			yards[i] = inverse * yards[i]
+		var low_things := MeshInstance3D.new()
+		low_things.name = String(node.name) + "_yards"
+		low_things.mesh = node.mesh
+		node.get_parent().add_child(low_things)
+		low_things.transform = node.transform
+		_replace_mesh(low_things, yards)
 	_replace_mesh(node, out)
 
 
@@ -356,6 +370,17 @@ func add_fields(node: MeshInstance3D, crop: Color, rows: float, bare: float) -> 
 		if cell.x >= 0:
 			var seed := cell.x * 7919 + cell.y * 104729
 			_plot_map.set_pixel(cell.x, cell.y, Color8(use, hash(seed) % 256, hash(seed + 1) % 256, 255))
+
+
+## What grows on a plot: an index into PLOT_USES, 0 for nothing.
+func plot_use(column: int, ring: int) -> int:
+	return _plot_map.get_pixel(column, ring).r8
+
+
+## The colour (linear) the ground draws a use of land in.
+func crop_colour(use: int) -> Color:
+	var crop: Vector3 = _plot_crop[use]
+	return Color(crop.x, crop.y, crop.z)
 
 
 ## Which plot of the farmland (column along its ring, ring) a point is in,

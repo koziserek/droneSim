@@ -34,6 +34,9 @@ pub struct Snapshot {
     pub state: State,
     pub motor_commands: [f32; 4],
     pub on_ground: bool,
+    /// Height above whatever is straight below, m, as far as `HEIGHT_REACH`.
+    /// For show (motion blur), not for flying: refreshed every 20 ms.
+    pub height: f32,
     pub armed: bool,
     /// Frozen by `Runtime::set_paused`: nothing moves until it is released.
     pub paused: bool,
@@ -92,6 +95,7 @@ impl Runtime {
                 state: sim.state,
                 motor_commands: [0.0; 4],
                 on_ground: false,
+                height: HEIGHT_REACH,
                 armed: false,
                 paused: false,
                 input: PilotInput::default(),
@@ -153,11 +157,16 @@ impl Drop for Runtime {
     }
 }
 
+/// How far down `Snapshot::height` looks, m.
+const HEIGHT_REACH: f32 = 400.0;
+
 fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn_yaw: f32) {
     let period = Duration::from_secs_f64(Sim::DT as f64);
     let scheduling = make_responsive();
 
     let mut armed = false;
+    let mut height = HEIGHT_REACH;
+    let mut steps = 0u32;
     let mut stats = LoopStats::default();
     let mut window = Window::new();
     let mut deadline = Instant::now() + period;
@@ -216,10 +225,18 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
                 ..s
             };
         }
+        steps = steps.wrapping_add(1);
+        if steps.is_multiple_of(20) {
+            height = sim
+                .world
+                .clearance_below(sim.state.position, HEIGHT_REACH)
+                .unwrap_or(HEIGHT_REACH);
+        }
         *shared.snapshot.lock().unwrap() = Snapshot {
             state: sim.state,
             motor_commands: sim.motor_commands,
             on_ground: sim.on_ground,
+            height,
             armed,
             paused: false,
             input,

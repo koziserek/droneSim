@@ -12,6 +12,7 @@ uniform float lamp = 0.0;
 
 varying vec3 local;
 varying flat vec4 finish;
+#include "clouds.gdshaderinc"
 varying vec3 wpos;
 
 void vertex() {
@@ -29,7 +30,7 @@ void fragment() {
 	}
 	// A little dirt, so nothing is one flat colour.
 	col *= 0.8 + 0.4 * texture(noise_tex, (wpos.xz + wpos.y) * 0.23).r;
-	ALBEDO = col;
+	ALBEDO = col * cloud_light(wpos);
 	ROUGHNESS = 0.85;
 	SPECULAR = 0.3;
 	EMISSION = COLOR.rgb * finish.b * (0.03 + lamp) * 5.0;

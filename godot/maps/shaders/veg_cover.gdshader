@@ -12,11 +12,14 @@ uniform vec3 eye;
 uniform float wind = 1.0;
 uniform vec2 wind_to = vec2(-0.74, -0.67);
 
+#include "clouds.gdshaderinc"
 varying float height;
+varying float sunlit;
 
 void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
 	float reach = INSTANCE_CUSTOM.z;
+	sunlit = cloud_light(origin);
 	// Tufts sink into the ground with distance, the smallest first, so
 	// the cover thins out rather than ending at a line.
 	float grown = 1.0 - smoothstep(0.7 * reach, reach, distance(origin, eye));
@@ -39,7 +42,7 @@ void fragment() {
 	ALPHA = c.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
 	// Darker toward the root, where blades shade each other.
-	ALBEDO = c.rgb * COLOR.rgb * mix(0.62, 1.0, smoothstep(0.0, 0.6, height));
+	ALBEDO = c.rgb * COLOR.rgb * mix(0.62, 1.0, smoothstep(0.0, 0.6, height)) * sunlit;
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;
 	}

@@ -8,6 +8,7 @@ render_mode cull_disabled, skip_vertex_transform;
 // per card. INSTANCE_CUSTOM.rgb tints the leaves of one tree.
 
 #include "veg_lod.gdshaderinc"
+#include "clouds.gdshaderinc"
 
 uniform sampler2D leaves : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 /// Where the bark is in that picture: corner and size, in UV.
@@ -24,7 +25,7 @@ void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
 	lod = lod_at(origin, PROJECTION_MATRIX);
 	leafy = COLOR.a;
-	tint = mix(vec3(1.0), INSTANCE_CUSTOM.rgb, leafy);
+	tint = mix(vec3(1.0), INSTANCE_CUSTOM.rgb, leafy) * cloud_light(origin);
 	vec3 world = origin;
 	if (!lod_gone(lod)) {
 		world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -50,7 +51,7 @@ void fragment() {
 		c = textureGrad(leaves, bark_tile.xy + fract(UV) * bark_tile.zw, dFdx(UV) * bark_tile.zw, dFdy(UV) * bark_tile.zw);
 		c.a = 1.0;
 	}
-	ALPHA = lod_keep(lod, FRAGCOORD.xy) ? c.a : 0.0;
+	ALPHA = lod_keep(lod, FRAGCOORD.xy, PROJECTION_MATRIX[3][3] != 0.0) ? c.a : 0.0;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
 	ALBEDO = c.rgb * tint * mix(0.55, 1.0, COLOR.r);
 	// A leaf card is lit as the crown it belongs to, whichever way it faces.

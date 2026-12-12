@@ -165,6 +165,12 @@ chosen tree by tree in the shaders, and grass and flowers only near the
 camera. Tree trunks are solid; leaves, hedges and street clutter mostly are
 not.
 
+Shadows of clouds drift over the land of every map, with the wind: darker
+patches drawn by the ground, stone, roof and plant shaders
+(`maps/shaders/clouds.gdshaderinc`), not cast by anything. How dark they are
+goes with the time of day (`maps/daylight.gd`); a map with a clear sky turns
+them off in its metadata `cloud_shadows`.
+
 `maps/citadel_race.tscn` is the same map with `race_course` switched on: one
 lap of about 2.5 km, a start arch and 12 numbered gates, laid out in
 `_build_course()`: along the keel and off its tip, down to the
@@ -309,8 +315,8 @@ arms and disarms with a stick device too.
 F2 switches flight controller, J and K tilt the camera down and up by 5
 degrees (it starts at 25), H and L narrow and widen its field of view by 5
 degrees (vertical, starts at 95), F switches a fisheye lens on and off, B the look
-of a small camera (blur while turning, colour fringes, dark corners, noise,
-exposure that follows the scene), G richer light (light bouncing between
+of a small camera (blur while turning and while flying fast and low, colour
+fringes, dark corners, noise, exposure that follows the scene), G richer light (light bouncing between
 surfaces and haze the sun shines through, at a cost in frame rate), V changes
 the view (on board, chase, from the ground at the spawn point; in the chase
 view drag with the left mouse button to look around the quad and use the

@@ -35,6 +35,7 @@ uniform vec3 ground_mean = vec3(0.5);
 uniform float ground_size = 2.0;
 
 #include "surface.gdshaderinc"
+#include "clouds.gdshaderinc"
 
 varying vec3 wpos;
 varying vec3 wnormal;
@@ -88,7 +89,7 @@ void fragment() {
 		// Rows too fine to draw average out: far away, and sooner where the
 		// ground is seen at a shallow angle and a pixel spans several rows
 		// (drawn anyway, they turn into bands that shift as the view turns).
-		float fade = max(smoothstep(150.0, 900.0, dist), smoothstep(0.25, 0.8, fwidth(across / rows_here)));
+		float fade = max(smoothstep(30.0 * rows_here, 160.0 * rows_here, dist), smoothstep(0.2, 0.6, fwidth(across / rows_here)));
 		col = mix(col, soil, bare_here * mix(furrow, 0.5, fade));
 	}
 	float n_grain = texture(noise_tex, wpos.xz / 1.3).r;
@@ -103,7 +104,7 @@ void fragment() {
 		AO = orm.r;
 		AO_LIGHT_AFFECT = 0.25;
 	}
-	ALBEDO = col;
+	ALBEDO = col * cloud_light(wpos);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.15;
 }

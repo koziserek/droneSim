@@ -44,6 +44,7 @@ uniform vec3 rock_mean = vec3(0.5);
 uniform float rock_size = 2.7;
 
 #include "surface.gdshaderinc"
+#include "clouds.gdshaderinc"
 
 varying vec3 wpos;
 varying vec3 wnormal;
@@ -170,7 +171,7 @@ void fragment() {
 		col *= 0.82 + 0.3 * streak;
 		col = mix(col, col * vec3(0.55, 0.62, 0.45), (1.0 - smoothstep(0.0, 2.5, wpos.y - foot)) * 0.6);
 	}
-	ALBEDO = col;
+	ALBEDO = col * cloud_light(wpos);
 	ROUGHNESS = rough;
 	SPECULAR = 0.25;
 	if (fancy) {

@@ -440,6 +440,12 @@ impl Drone {
         })
     }
 
+    /// Height above whatever is straight below, m (at most 400).
+    #[func]
+    fn get_height(&self) -> f32 {
+        self.last.map_or(400.0, |s| s.height)
+    }
+
     /// World velocity, m/s.
     #[func]
     fn get_velocity(&self) -> Vector3 {

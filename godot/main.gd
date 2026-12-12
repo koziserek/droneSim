@@ -99,6 +99,9 @@ var fisheye_lens: ShaderMaterial
 ## The small-camera look: blur from turning, fringes, dark corners, noise,
 ## and exposure that follows the scene. On the on-board view only.
 var camera_look := false
+## How dark cloud shadows are here and now, and how far they have drifted.
+var cloud_shade := 0.0
+var cloud_drift := Vector2.ZERO
 ## Bounced light and sunlit haze, see `_set_rich_light`.
 var rich_light := false
 var look_layer: CanvasLayer
@@ -140,6 +143,8 @@ func _ready() -> void:
 	var map: Node = load(map_path).instantiate()
 	add_child(map)
 	Daylight.apply(map, time)
+	cloud_shade = Daylight.cloud_shadows(map, time)
+	RenderingServer.global_shader_parameter_set("cloud_shade", cloud_shade)
 
 	# The drone simulates on its own thread, so it needs its own copy of
 	# everything solid, handed over before it enters the tree.
@@ -232,6 +237,7 @@ func _process(delta: float) -> void:
 	_update_outside(delta)
 	_update_fisheye()
 	_update_camera_look(delta)
+	_update_clouds(delta)
 	_update_hud()
 
 
@@ -475,7 +481,19 @@ func _apply_camera_look() -> void:
 	_camera_was = camera.global_basis
 
 
-## Tell the camera look how fast the camera is turning.
+## Cloud shadows drift with the wind, and a little even in a calm.
+func _update_clouds(delta: float) -> void:
+	if cloud_shade <= 0.0 or drone.is_paused():
+		return
+	var air := drone.get_wind()
+	var drift := Vector2(air.x, air.z) * 1.5 + Vector2(4.0, 2.5)
+	# The shader moves its pattern against this; 5000 m is one repeat of it.
+	cloud_drift -= drift * delta / 5000.0
+	cloud_drift = Vector2(fposmod(cloud_drift.x, 1.0), fposmod(cloud_drift.y, 1.0))
+	RenderingServer.global_shader_parameter_set("cloud_drift", cloud_drift)
+
+
+## Tell the camera look how fast the camera is turning and moving.
 func _update_camera_look(delta: float) -> void:
 	if look_layer == null or not look_layer.visible or delta <= 0.0:
 		return
@@ -489,6 +507,10 @@ func _update_camera_look(delta: float) -> void:
 		turning = turn.get_axis() * angle / delta
 	var window := get_viewport().get_visible_rect().size
 	look_material.set_shader_parameter("turning", turning)
+	var moving := Vector3.ZERO if drone.is_paused() else drone.get_velocity()
+	look_material.set_shader_parameter("moving", now.inverse() * moving)
+	look_material.set_shader_parameter("down", now.inverse() * Vector3.DOWN)
+	look_material.set_shader_parameter("height", drone.get_height())
 	# The fisheye lens enlarges the middle: the same turn smears it further.
 	look_material.set_shader_parameter("half_tan", tan(deg_to_rad(camera.fov) * 0.5) * (0.55 if fisheye else 1.0))
 	look_material.set_shader_parameter("aspect", window.x / window.y)

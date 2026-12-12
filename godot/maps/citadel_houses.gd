@@ -23,13 +23,13 @@ const ROOF_THICK := 0.16
 const CITY_EDGE := 620.0
 const WOOD := Color(0.15, 0.10, 0.065)
 
-## The race lap of `_build_course` in citadel.gd, as [bearing from east in
-## degrees, radius, height] to walk through; things keep clear of it. The
-## last two go round the white tower either way and back to the keel.
-const LAPS := [
-	[[0.0, 360.0, 6.0], [0.0, 425.0, 6.0], [0.0, 488.0, 0.0], [22.0, 429.0, 0.0], [48.0, 429.0, 0.0], [82.0, 364.0, 1.0],
-		[95.0, 301.0, 2.0], [112.0, 239.0, 3.0], [135.0, 179.0, 4.0], [220.0, 117.0, 5.0], [285.0, 117.0, 5.0],
-		[338.4, 124.8, 5.0], [0.0, 46.0, 6.0]],
+## Things keep clear of the race lap. Its gates come from `course_layout` in
+## citadel.gd; these are the ways between them that are not simply along a
+## street, as [bearing from east in degrees, radius, tier]: out over the
+## walls from the start to the first gate, and round the white tower either
+## way and back to the keel.
+const LAP_EXTRAS := [
+	[[0.0, 360.0, 6.0], [0.0, 425.0, 6.0], [0.0, 488.0, 0.0]],
 	[[0.0, 46.0, 6.0], [90.0, 62.0, 6.0], [180.0, 77.0, 6.0], [270.0, 62.0, 6.0], [360.0, 46.0, 6.0]],
 	[[180.0, 77.0, 6.0], [90.0, 70.0, 6.0], [20.0, 110.0, 6.0], [0.0, 360.0, 6.0]],
 	[[180.0, 77.0, 6.0], [270.0, 70.0, 6.0], [340.0, 110.0, 6.0], [360.0, 360.0, 6.0]],
@@ -131,6 +131,10 @@ func build(source: MeshInstance3D, boxes: Array, kind: String) -> void:
 	trim.set_uv(Vector2.ZERO)
 	var solid := PackedVector3Array()
 	var rural := false
+	# Footings under houses that stand on a slope.
+	var footings := SurfaceTool.new()
+	footings.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var footed := false
 	for box in boxes:
 		var sid := mini(int(map_rng.randf() * 256.0), 255)
 		var c: Vector3 = box["center"]
@@ -140,14 +144,31 @@ func build(source: MeshInstance3D, boxes: Array, kind: String) -> void:
 		var hb: float = box["half_short"]
 		var eave: float = box["height"]
 		if Vector2(c.x, c.z).length() > CITY_EDGE:
-			# Out on the land a house stands where its lowest corner meets
-			# the ground. The land usually has put the block there already.
+			# Out on the land a house stands level with the highest ground
+			# under it, on a stone footing that takes up the fall, rather
+			# than dug into the slope.
 			var low := INF
+			var high := -INF
 			for corner: Vector2 in [Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(-1, -1)]:
 				var p := c + a * ha * corner.x + b * hb * corner.y
 				low = minf(low, map.land_height(p.x, p.z))
-			if absf(c.y - low) > 0.05:
-				c.y = low
+				high = maxf(high, map.land_height(p.x, p.z))
+			if absf(c.y - high) > 0.05:
+				c.y = high
+				rural = true
+			if high - low > 0.05:
+				var from := c - Vector3(0.0, high - low + 0.4, 0.0)
+				var size := Vector3(ha + 0.15, high - low + 0.4, hb + 0.15)
+				_box(footings, from, a, b, size.x, size.z, size.y)
+				# The same box for the simulator.
+				var up_f := Vector3(0.0, size.y, 0.0)
+				for side: Array in [[a, size.x, b, size.z], [-a, size.x, b, size.z], [b, size.z, a, size.x], [-b, size.z, a, size.x]]:
+					var n_f: Vector3 = side[0]
+					var along_f: Vector3 = side[2]
+					var bl_f: Vector3 = from + n_f * side[1] - along_f * side[3]
+					var br_f: Vector3 = from + n_f * side[1] + along_f * side[3]
+					solid.append_array([bl_f, bl_f + up_f, br_f + up_f, bl_f, br_f + up_f, br_f])
+				footed = true
 				rural = true
 		var big := hb > 8.0
 		var gable := not big and map_rng.randf() < 0.55
@@ -261,6 +282,15 @@ func build(source: MeshInstance3D, boxes: Array, kind: String) -> void:
 				# The greybox block underneath is the collider for the walls.
 				inst.add_to_group("no_collision")
 		map.get("_dressing").add_child(inst)
+	if footed:
+		var inst := MeshInstance3D.new()
+		inst.mesh = footings.commit()
+		var stone: Color = style["stone"]
+		inst.material_override = map._stone_mat(stone * 0.9, stone * 0.75, Vector2(1.2, 0.6), 1.0, 0.2)
+		inst.name = base_name + "_footings"
+		# The walls' collider includes them.
+		inst.add_to_group("no_collision")
+		map.get("_dressing").add_child(inst)
 	source.visible = false
 	if rural:
 		source.add_to_group("no_collision")
@@ -372,7 +402,12 @@ func open_ground(p: Vector3, own: Dictionary = {}, slack := 0.15, margin := 0.0)
 
 
 func _walk_lap() -> void:
-	for route: Array in LAPS:
+	# From gate to gate, as the streets curve.
+	var lap := []
+	for piece: Array in map.course_layout().slice(1):
+		var at: Vector3 = piece[1]
+		lap.append([rad_to_deg(atan2(-at.z, at.x)), Vector2(at.x, at.z).length(), at.y / STEP])
+	for route: Array in [lap] + LAP_EXTRAS:
 		for i in route.size() - 1:
 			var from: Array = route[i]
 			var to: Array = route[i + 1]

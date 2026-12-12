@@ -45,8 +45,14 @@ vec3 world_normal(mat4 model, vec3 n) {
 	return normalize(a * (n.x / dot(a, a)) + b * (n.y / dot(b, b)) + c * (n.z / dot(c, c)));
 }
 
-/// True if this pixel of it is drawn.
-bool lod_keep(vec2 lod, vec2 pixel) {
+/// True if this pixel of it is drawn. The pattern changes from frame to
+/// frame, so that a plant half way between two levels looks like a blend of
+/// them and not like one seen through a sieve. `shadows` is true while the
+/// sun's shadows are drawn: there it keeps still, or the shadows would boil.
+bool lod_keep(vec2 lod, vec2 pixel, bool shadows) {
 	float pattern = fract(52.9829189 * fract(dot(floor(pixel), vec2(0.06711056, 0.00583715))));
+	if (!shadows) {
+		pattern = fract(pattern + floor(TIME * 240.0) * 0.61803399);
+	}
 	return pattern < lod.x && pattern >= lod.y;
 }

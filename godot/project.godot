@@ -25,3 +25,18 @@ enabled=PackedStringArray("res://addons/godotfab/plugin.cfg")
 [rendering]
 
 rendering_device/vsync/swapchain_image_count=2
+
+[shader_globals]
+
+cloud_shade={
+"type": "float",
+"value": 0.0
+}
+cloud_drift={
+"type": "vec2",
+"value": Vector2(0, 0)
+}
+cloud_tex={
+"type": "sampler2D",
+"value": "res://maps/clouds.tres"
+}
