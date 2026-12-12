@@ -8,18 +8,35 @@ extends Control
 
 const Settings := preload("res://settings.gd")
 const Daylight := preload("res://maps/daylight.gd")
+const FabMap := preload("res://maps/fab_map.gd")
+const Tracks := preload("res://maps/tracks.gd")
+## Maps built with a course of their own, and what it is.
+const CLASSIC := {
+	"valley": "The valley's own course: 14 gates round the lake, with a dive tower.",
+	"citadel": "The citadel's own lap: 12 gates through its streets and tunnels and round the tower.",
+	"citadel_fancy": "The citadel's own lap: 12 gates through its streets and tunnels and round the tower.",
+	"flat": "A slalom of eight gates and a ring of towers. No lap timing.",
+}
+## Scenes in the maps folder that are not offered: they are another map
+## with a track chosen.
+const HIDDEN := ["citadel_race"]
 const MAPS_DIR := "res://maps/"
 ## What to say about the maps that come with the sim.
 const ABOUT := {
 	"valley": "A lake valley with a 14-gate course: forest edge, gates on the water, a dive tower.",
 	"citadel": "A seven-tier white city on a mountain spur, a kilometre across. Eight places to start from.",
-	"citadel_race": "The citadel with a 12-gate lap through its streets, tunnels and round the tower.",
 	"citadel_fancy": "The citadel under a photographed sky, with photographed stone, plaster, tiles and rock.",
 	"flat": "Level ground, a slalom and a few towers. For tuning.",
 }
 const COMPASS := ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
 
 var _maps: Array[String] = []
+## The tracks offered for the chosen map, as `Settings.track` wants them.
+var _tracks: Array[String] = []
+var _track_list: ItemList
+var _track_about: Label
+var _gate_size: OptionButton
+var _gate_style: OptionButton
 var _list: ItemList
 var _picture: TextureRect
 var _about: Label
@@ -79,6 +96,13 @@ func _ready() -> void:
 	_list.item_selected.connect(func(_i: int) -> void: _show_map())
 	_list.item_activated.connect(func(_i: int) -> void: _start())
 	left.add_child(_list)
+	left.add_child(_heading("Track"))
+	_track_list = ItemList.new()
+	_track_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_track_list.add_theme_font_size_override("font_size", 17)
+	_track_list.item_selected.connect(func(_i: int) -> void: _show_track())
+	_track_list.item_activated.connect(func(_i: int) -> void: _start())
+	left.add_child(_track_list)
 
 	# Middle: what the chosen map looks like.
 	var middle := VBoxContainer.new()
@@ -96,12 +120,30 @@ func _ready() -> void:
 	_about.custom_minimum_size.y = 56
 	_about.add_theme_font_size_override("font_size", 18)
 	middle.add_child(_about)
+	_track_about = Label.new()
+	_track_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_track_about.custom_minimum_size.y = 56
+	_track_about.add_theme_font_size_override("font_size", 17)
+	_track_about.modulate = Color(1.0, 0.92, 0.6)
+	middle.add_child(_track_about)
 
 	# Right: the conditions.
 	var right := VBoxContainer.new()
 	right.custom_minimum_size.x = 340
 	right.add_theme_constant_override("separation", 8)
 	columns.add_child(right)
+	right.add_child(_heading("Gates (for the tracks laid out by rule)"))
+	_gate_size = OptionButton.new()
+	for id in Tracks.GATE_SIZES:
+		_gate_size.add_item(Tracks.GATE_SIZES[id][0])
+	_gate_size.select(maxi(Tracks.GATE_SIZES.keys().find(Settings.gate_size), 0))
+	right.add_child(_gate_size)
+	_gate_style = OptionButton.new()
+	for id in Tracks.GATE_STYLES:
+		_gate_style.add_item(Tracks.GATE_STYLES[id])
+	_gate_style.select(maxi(Tracks.GATE_STYLES.keys().find(Settings.gate_style), 0))
+	right.add_child(_gate_style)
+
 	right.add_child(_heading("Time of day"))
 	_time = OptionButton.new()
 	for time in Daylight.TIMES:
@@ -171,7 +213,7 @@ func _find_maps() -> void:
 	for file in DirAccess.get_files_at(MAPS_DIR):
 		# Exported builds list scenes as "name.tscn.remap".
 		var scene := file.trim_suffix(".remap")
-		if scene.ends_with(".tscn") and not names.has(scene):
+		if scene.ends_with(".tscn") and not names.has(scene) and not HIDDEN.has(scene.get_basename()):
 			names.append(scene)
 	names.sort()
 	var chosen := 0
@@ -180,6 +222,12 @@ func _find_maps() -> void:
 		_maps.append(path)
 		_list.add_item(scene.get_basename().capitalize())
 		if path == Settings.map:
+			chosen = _maps.size() - 1
+	# And the demo level of each scenery pack converted from Fab.
+	for found: Array in FabMap.levels():
+		_maps.append(found[1])
+		_list.add_item("Pack: " + found[0])
+		if found[1] == Settings.map:
 			chosen = _maps.size() - 1
 	if not _maps.is_empty():
 		_list.select(chosen)
@@ -192,8 +240,43 @@ func _show_map() -> void:
 		return
 	var id := _maps[picked[0]].get_file().get_basename()
 	_about.text = ABOUT.get(id, "")
+	if _maps[picked[0]].begins_with(FabMap.PACKS_DIR):
+		id = _maps[picked[0]].get_base_dir().get_file()
+		_about.text = "A scenery pack converted from Fab. The first start takes a minute or so while its colliders are worked out; after that it loads in some ten seconds."
 	var picture := MAPS_DIR + "thumbs/" + id + ".jpg"
 	_picture.texture = load(picture) if ResourceLoader.exists(picture) else null
+
+	# The tracks this map can be flown with; keep the one chosen if it has it.
+	var wanted := Settings.track if _tracks.is_empty() else _tracks[maxi(_track_list.get_selected_items()[0] if not _track_list.get_selected_items().is_empty() else 0, 0)]
+	_tracks.clear()
+	_track_list.clear()
+	_tracks.append("")
+	_track_list.add_item("No track: free flight")
+	if CLASSIC.has(id):
+		_tracks.append("classic")
+		_track_list.add_item("Classic course")
+	for variant: Dictionary in Tracks.VARIANTS:
+		_tracks.append(variant["id"])
+		_track_list.add_item("%s  (%s, %d gates)" % [variant["name"], String(variant["level"]).to_lower(), variant["gates"]])
+	_track_list.select(maxi(_tracks.find(wanted), 0))
+	_show_track()
+
+
+func _show_track() -> void:
+	var picked := _track_list.get_selected_items()
+	var track: String = _tracks[picked[0]] if not picked.is_empty() else ""
+	var map_picked := _list.get_selected_items()
+	var id := _maps[map_picked[0]].get_file().get_basename() if not map_picked.is_empty() else ""
+	var variant := Tracks.find(track)
+	if track == "":
+		_track_about.text = "No gates: just the map."
+	elif track == "classic":
+		_track_about.text = CLASSIC.get(id, "")
+	elif variant >= 0:
+		_track_about.text = "%s. %s  It is fitted to this map when the flight starts; the gates are as chosen on the right." % [Tracks.VARIANTS[variant]["level"], Tracks.VARIANTS[variant]["about"]]
+	var ruled := variant >= 0
+	_gate_size.disabled = not ruled
+	_gate_style.disabled = not ruled
 
 
 func _show_wind() -> void:
@@ -211,6 +294,10 @@ func _start() -> void:
 	Settings.wind_from = _from.selected * 45.0
 	Settings.drone = Settings.DRONES.keys()[_drone.selected]
 	Settings.controller = Settings.CONTROLLERS[_controller.selected]
+	var track_picked := _track_list.get_selected_items()
+	Settings.track = _tracks[track_picked[0]] if not track_picked.is_empty() else ""
+	Settings.gate_size = Tracks.GATE_SIZES.keys()[_gate_size.selected]
+	Settings.gate_style = Tracks.GATE_STYLES.keys()[_gate_style.selected]
 	Settings.save()
 	Settings.from_menu = true
 	get_tree().change_scene_to_file("res://main.tscn")

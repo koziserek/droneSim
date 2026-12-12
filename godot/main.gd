@@ -34,6 +34,8 @@ extends Node3D
 
 const Settings := preload("res://settings.gd")
 const Daylight := preload("res://maps/daylight.gd")
+const FabMap := preload("res://maps/fab_map.gd")
+const Tracks := preload("res://maps/tracks.gd")
 const DEFAULT_MAP := "res://maps/valley.tscn"
 const CAMERA_TILT_DEG := 25.0
 const CAMERA_TILT_STEP_DEG := 5.0
@@ -78,6 +80,8 @@ var current_fc := FC_BUILTIN
 ## Places to start from: the map's "Spawn" first, then its "Spawn_..." nodes by name.
 var spawns: Array[Node3D] = []
 var current_spawn := 0
+## What to call the track laid over the map, if one was.
+var track_name := ""
 var muted := false
 var camera: Camera3D
 var model: Node3D
@@ -122,7 +126,15 @@ func _ready() -> void:
 	var time := "default"
 	var wind := Vector3.ZERO
 	var controller := "builtin"
+	# The race track: null leaves the map as it is built, "" is none,
+	# "classic" the map's own course, else a variant of maps/tracks.gd.
+	var track: Variant = null
+	var gate_size := "training"
+	var gate_style := "realistic"
 	if Settings.from_menu:
+		track = Settings.track
+		gate_size = Settings.gate_size
+		gate_style = Settings.gate_style
 		map_path = Settings.map
 		time = Settings.time
 		wind = Settings.wind_velocity()
@@ -140,7 +152,22 @@ func _ready() -> void:
 				wind = Settings.wind_velocity()
 			elif arg.begins_with("--fc="):
 				controller = arg.trim_prefix("--fc=")
-	var map: Node = load(map_path).instantiate()
+			elif arg.begins_with("--track="):
+				track = arg.trim_prefix("--track=")
+			elif arg.begins_with("--gates="):
+				var parts := arg.trim_prefix("--gates=").split(",")
+				gate_size = parts[0]
+				gate_style = parts[1] if parts.size() > 1 else gate_style
+	var map: Node
+	if map_path.begins_with(FabMap.PACKS_DIR):
+		# The demo level of a converted scenery pack, see maps/fab_map.gd.
+		map = FabMap.new()
+		map.name = "FabMap"
+		map.level = map_path
+	else:
+		map = load(map_path).instantiate()
+	if track != null and "race_course" in map:
+		map.set("race_course", track == "classic")
 	add_child(map)
 	Daylight.apply(map, time)
 	cloud_shade = Daylight.cloud_shadows(map, time)
@@ -157,8 +184,22 @@ func _ready() -> void:
 		spawns.append(spawn)
 	for node in extra:
 		spawns.append(node as Node3D)
+	# A track laid out by rule, while the drone can still say where there
+	# is free space; its gates are then solid too.
+	var record_key := map_path
+	var variant := Tracks.find(track) if track is String else -1
+	if variant >= 0 and not spawns.is_empty():
+		var course := Tracks.build(map, drone, variant, gate_size, gate_style, spawns)
+		if course:
+			_add_colliders(course)
+			track_name = "%s (%s): %d gates, %d m" % [Tracks.VARIANTS[variant]["name"], Tracks.VARIANTS[variant]["level"],
+					course.get_meta("track_gates"), roundi(course.get_meta("track_length"))]
+			record_key = "%s#%s/%s/%s" % [map_path, track, gate_size, gate_style]
+			current_spawn = course.get_meta("track_spawn")
+		else:
+			track_name = "no room here for the track '%s'" % Tracks.VARIANTS[variant]["name"]
 	if not spawns.is_empty():
-		drone.transform = spawns[0].global_transform.orthonormalized()
+		drone.transform = spawns[current_spawn].global_transform.orthonormalized()
 	drone.set_wind(wind)
 	add_child(drone)
 	# Run after the drone each frame, so cameras here see where it is now.
@@ -191,7 +232,7 @@ func _ready() -> void:
 
 	race = preload("res://race.gd").new()
 	add_child(race)
-	if not race.setup(map, map_path):
+	if not race.setup(map, record_key):
 		race.queue_free()
 		race = null
 
@@ -572,6 +613,8 @@ func _update_hud() -> void:
 	]
 	hud_race.text = race.readout() if race else ""
 	var air := drone.get_wind()
+	if track_name != "":
+		device += "  |  track: " + track_name
 	var wind_text := "calm" if air.length() < 0.05 else "wind %d km/h from %03d" % [roundi(air.length() * 3.6), posmod(roundi(rad_to_deg(atan2(-air.x, air.z))), 360)]
 	hud_info.text = "camera tilt %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (G), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, M sound, R reset, Esc quit" % [
 		roundi(camera.rotation_degrees.x),

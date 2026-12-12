@@ -291,7 +291,7 @@ const MASONRY_SCALE := 0.4
 const PAVING_SCALE := 0.4
 
 
-func _stone_mat(stone: Color, top: Color, block := Vector2(1.6, 0.8), slab := 1.5, rock := 0.0, foot := -1000.0, arcade := 0.0, band_every := 0.0) -> ShaderMaterial:
+func _stone_mat(stone: Color, top: Color, block := Vector2(1.6, 0.8), slab := 1.5, rock := 0.0, foot := -1000.0, arcade := 0.0, band_every := 0.0, capped := 0.0) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://maps/shaders/stone.gdshader")
 	mat.set_shader_parameter("noise_tex", _noise_tex)
@@ -304,6 +304,7 @@ func _stone_mat(stone: Color, top: Color, block := Vector2(1.6, 0.8), slab := 1.
 	mat.set_shader_parameter("storey", STEP)
 	mat.set_shader_parameter("arcade", arcade)
 	mat.set_shader_parameter("band_every", band_every)
+	mat.set_shader_parameter("capped", capped)
 	# Dark stone gets the slate wall, pale stone the limestone one.
 	_photograph(mat, "side", "wall2" if stone.get_luminance() < 0.3 else "wall", 4.0 if stone.get_luminance() < 0.3 else 3.0)
 	_photograph(mat, "top", "paving", 2.0)
@@ -358,7 +359,9 @@ func _dress(node: MeshInstance3D) -> void:
 	var paving := Color(0.60, 0.60, 0.58)
 	match n:
 		"rock":
-			node.material_override = _stone_mat(Color(0.84, 0.83, 0.80), paving, Vector2(2.6, 1.3), 1.4, 0.42, -1000.0, 1.0)
+			# The hill itself: natural rock, with masonry only where the
+			# builders patched it and levelled it up under each tier's wall.
+			node.material_override = _stone_mat(Color(0.84, 0.83, 0.80), paving, Vector2(2.6, 1.3), 1.4, 0.72, -1000.0, 0.0, 0.0, 3.0)
 		"paving":
 			node.material_override = _stone_mat(white, Color(0.58, 0.57, 0.54), Vector2(1.6, 0.8), 1.8)
 		"walls":

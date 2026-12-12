@@ -9,6 +9,10 @@ extends Node3D
 
 const Kit := preload("res://maps/course_kit.gd")
 
+## The 14-gate course the valley was built round. Off when another track is
+## laid over the map.
+@export var race_course := true
+
 const WATER_LEVEL := -2.0
 const HALF_SIZE := 3000.0
 ## Terrain squares per side. They are about 1.5 m near the field and grow
@@ -103,7 +107,15 @@ func _ready() -> void:
 	spawn.name = "Spawn"
 	spawn.position = Vector3(0.0, height(0.0, 0.0) + 0.16, 0.0)
 	add_child(spawn)
-	_build_course_lights(line)
+	if race_course:
+		_build_course_lights(line)
+	else:
+		# Another track is laid over the valley (see tracks.gd): the gates
+		# go, the pit and the cleared ground stay.
+		var course := get_node_or_null("Course")
+		if course:
+			remove_child(course)
+			course.free()
 
 
 ## Height of the ground at a point, m.

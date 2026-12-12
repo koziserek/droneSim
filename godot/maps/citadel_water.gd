@@ -13,16 +13,20 @@ extends RefCounted
 ##   south round to the keel and north as far as the race lap allows, each
 ##   fed by a chute down the saddle's face, with a water tower (castellum)
 ##   above each fountain it feeds;
-## - on the saddle's south face, farm terraces outside the city wall and
-##   planted ledges inside it; on its shaded north face, four glasshouses
-##   stepped up over mushroom vaults.
+## - inside the city wall only: planted ledges on the saddle's south face,
+##   and on its shaded north face the same under lean-to glass.
 ##
 ## Stonework is solid for the drone exactly as drawn; water and plants are not.
 
 const STEP := 35.56
 ## Top of the saddle and half its width, m.
 const SADDLE := 152.0
-const SADDLE_HALF := 60.0
+const SADDLE_HALF := 40.0
+## The canal lies between these distances south of the saddle's middle, the
+## leat (3 m wide) with its outer edge this far north of it.
+const CANAL_IN := 28.0
+const CANAL_OUT := 34.0
+const LEAT_OUT := 35.5
 ## Where the mountain's face meets the saddle top.
 const FACE_X := -760.0
 ## Water stands this far above the bed of a channel, and banks this far.
@@ -72,11 +76,9 @@ func build(to: Node3D) -> void:
 	_build_court_fountain()
 	_build_canals()
 	_build_rampart_channel()
-	_build_arcade(-169.45, -2.4, [-155.0, -118.0, -72.0, -35.0], "south")
-	_build_arcade(169.45, 120.0, [155.0], "north")
-	_build_terraces()
+	_build_arcade(-173.0, -2.4, [-155.0, -118.0, -72.0, -35.0], "south")
+	_build_arcade(173.0, 120.0, [155.0], "north")
 	_build_ledges()
-	_build_glasshouses()
 	_finish()
 
 
@@ -259,7 +261,7 @@ func _add(st: SurfaceTool, name: String, material: Material, solid: bool, shadow
 func _finish() -> void:
 	var white := Color(0.90, 0.89, 0.85)
 	_add(_stone, "Stonework", map.call("_stone_mat", white, Color(0.66, 0.65, 0.62), Vector2(1.6, 0.8), 1.2), true)
-	_add(_rough, "Terrace_walls", map.call("_stone_mat", Color(0.72, 0.69, 0.62), Color(0.50, 0.47, 0.40), Vector2(1.2, 0.6), 1.0, 0.12), true)
+	_add(_rough, "Ledge_walls", map.call("_stone_mat", Color(0.72, 0.69, 0.62), Color(0.50, 0.47, 0.40), Vector2(1.2, 0.6), 1.0, 0.12), true)
 
 	var water := ShaderMaterial.new()
 	water.shader = preload("res://maps/shaders/water.gdshader")
@@ -285,10 +287,10 @@ func _finish() -> void:
 	dark.roughness = 1.0
 	_add(_dark, "Vault_doors", dark, false, false)
 
-	# Terrace beds: vegetables in rows, salad greens, and grass under fruit trees.
+	# Beds: vegetables in rows, salad greens, and grass (round the white tree).
 	var crops := [[Color(0.10, 0.27, 0.06), 1.2, 0.55], [Color(0.20, 0.33, 0.08), 0.7, 0.35], [Color(0.10, 0.18, 0.05), 0.0, 0.0]]
 	for k in 3:
-		_add(_beds[k], "Terrace_beds_%d" % k, map.call("_field_mat", crops[k][0], crops[k][1], crops[k][2]), false, false)
+		_add(_beds[k], "Beds_%d" % k, map.call("_field_mat", crops[k][0], crops[k][1], crops[k][2]), false, false)
 
 	if not _trees.is_empty():
 		var crown := SphereMesh.new()
@@ -435,23 +437,20 @@ func _build_court_fountain() -> void:
 ## water: the basin under the waterfall, a channel across the head of the
 ## saddle behind the House of the Kings, the canal along the south edge to
 ## a basin by the city, the leat along the north edge, and sluices out to the
-## edge wherever water leaves: to the aqueducts, the terraces, the glasshouses.
+## edge where water leaves for the aqueducts.
 func _build_canals() -> void:
 	var edge := SADDLE_HALF + 0.3
 	var pools: Array[Rect2] = []
 	var cuts := [
 		[FACE_X + 0.5, -744.0, -13.0, 13.0],
-		[-752.0, -748.0, 13.0, 50.0], [-752.0, -748.0, -51.5, -13.0],
-		[-748.0, -214.0, 42.0, 50.0],
-		[-214.0, -196.0, 40.0, 54.0],
-		[-199.4, -197.4, 54.0, edge],
-		[CHUTE_X - 1.5, CHUTE_X + 1.5, 50.0, edge],
-		[-748.0, CHUTE_X + 1.5, -51.5, -48.5],
-		[CHUTE_X - 1.5, CHUTE_X + 1.5, -edge, -51.5],
+		[-752.0, -748.0, 13.0, CANAL_OUT], [-752.0, -748.0, -LEAT_OUT, -13.0],
+		[-748.0, -214.0, CANAL_IN, CANAL_OUT],
+		[-214.0, -196.0, CANAL_IN - 2.0, CANAL_OUT + 3.0],
+		[-199.4, -197.4, CANAL_OUT + 3.0, edge],
+		[CHUTE_X - 1.5, CHUTE_X + 1.5, CANAL_OUT, edge],
+		[-748.0, CHUTE_X + 1.5, -LEAT_OUT, -LEAT_OUT + 3.0],
+		[CHUTE_X - 1.5, CHUTE_X + 1.5, -edge, -LEAT_OUT],
 	]
-	for x: float in TERRACE_CHUTES:
-		cuts.append([x - 0.8, x + 0.8, 50.0, edge])
-	cuts.append([GLASS_CHUTE - 0.8, GLASS_CHUTE + 0.8, -edge, -51.5])
 	for c: Array in cuts:
 		pools.append(Rect2(c[0], c[2], c[1] - c[0], c[3] - c[2]))
 	var top := SADDLE + BANK_HEIGHT
@@ -509,8 +508,8 @@ func _build_canals() -> void:
 				start = gap.y
 	# Slab bridges over the canal and the leat, on the way to the edge.
 	for x: float in [-700.0, -592.0, -484.0, -376.0, -268.0]:
-		_box(_stone, Vector3(x - 1.5, top - 0.05, 41.0), Vector3(x + 1.5, top + 0.3, 51.0))
-		_box(_stone, Vector3(x - 1.5, top - 0.05, -52.5), Vector3(x + 1.5, top + 0.3, -47.5))
+		_box(_stone, Vector3(x - 1.5, top - 0.05, CANAL_IN - 1.0), Vector3(x + 1.5, top + 0.3, CANAL_OUT + 1.0))
+		_box(_stone, Vector3(x - 1.5, top - 0.05, -LEAT_OUT - 1.0), Vector3(x + 1.5, top + 0.3, -LEAT_OUT + 4.0))
 	# The greybox's cased pipe lay where the leat now runs.
 	for pipe: MeshInstance3D in map.get_node("Model").find_children("W-SIPHON*", "MeshInstance3D", true, false):
 		pipe.visible = false
@@ -625,136 +624,42 @@ func _build_arcade(from: float, to: float, towers: Array, side: String) -> void:
 			Vector3(CHUTE_X, level, face_z + s * 1.5)]), PackedFloat32Array([3.0, 3.0, 3.0]), Vector3(1.0, 0.0, 0.0), 0.0, Vector3(0.0, 0.3, s))
 
 
-# --- Terraces, ledges, glasshouses -------------------------------------------
+# --- Ledges and glasshouses -------------------------------------------------
 
-## Farm terraces on the saddle's south face, outside the city wall: each
-## TERRACE_RISE lower and TERRACE_TREAD farther out than the one above, from
-## the city wall west until the mountain's slope swallows them.
-const TERRACE_EAST := -478.0
-const TERRACE_WEST := -776.0
-const TERRACE_RISE := 6.0
-const TERRACE_TREAD := 7.0
-const TERRACE_COUNT := 25
-## Where water steps down the terraces from the canal.
-const TERRACE_CHUTES := [-500.0, -590.0, -670.0]
-## Where a chute drops from the leat to the glasshouses.
-const GLASS_CHUTE := -492.0
-
-
-func _build_terraces() -> void:
-	for k in range(1, TERRACE_COUNT + 1):
-		var top := SADDLE - TERRACE_RISE * k
-		var z0 := SADDLE_HALF + TERRACE_TREAD * (k - 1)
-		var z1 := z0 + TERRACE_TREAD
-		# The wall holding the terrace up, with a low coping along its edge.
-		_box(_rough, Vector3(TERRACE_WEST, -0.3, SADDLE_HALF - 0.1), Vector3(TERRACE_EAST, top, z1))
-		_box(_rough, Vector3(TERRACE_WEST, top, z1 - 0.5), Vector3(TERRACE_EAST, top + 0.45, z1))
-		# Beds along it, a different crop every so often.
-		var x := TERRACE_EAST - 1.0
-		while x > TERRACE_WEST + 12.0:
-			var length := _rng.randf_range(16.0, 34.0)
-			var x1 := maxf(x - length, TERRACE_WEST + 1.0)
-			var crop := _rng.randi() % 3
-			var mid := (x + x1) * 0.5
-			var near_chute := false
-			for c: float in TERRACE_CHUTES:
-				if c > x1 - 1.5 and c < x + 1.5:
-					near_chute = true
-			if _mountain_y(mid, (z0 + z1) * 0.5) < top + 1.0 and not near_chute:
-				var bed := _beds[crop]
-				bed.set_color(Color(_rng.randf(), 0.5, 0.0))
-				_quad(bed, Vector3(x1, top + 0.05, z0 + 0.5), Vector3(x, top + 0.05, z0 + 0.5), Vector3(x, top + 0.05, z1 - 0.8), Vector3(x1, top + 0.05, z1 - 0.8), Vector3.UP)
-				if _rng.randf() < 0.6:
-					# Squash, beans and vines hanging over the wall below.
-					var hang := _rng.randf_range(1.0, 2.6)
-					var green := _beds[1]
-					green.set_color(Color(_rng.randf(), 0.5, 0.0))
-					_quad(green, Vector3(x1, top + 0.3, z1 + 0.06), Vector3(x, top + 0.3, z1 + 0.06), Vector3(x, top + 0.3 - hang, z1 + 0.06), Vector3(x1, top + 0.3 - hang, z1 + 0.06), Vector3(0.0, 0.0, 1.0))
-				if crop == 2:
-					# Fruit trees, trained low.
-					var tx := x - 2.0
-					while tx > x1 + 2.0:
-						var size := _rng.randf_range(2.6, 3.6)
-						_trees.append(Transform3D(Basis.from_scale(Vector3(size, size * 0.9, size)), Vector3(tx, top + size * 0.55, (z0 + z1) * 0.5 - 0.2 + _rng.randf_range(-0.5, 0.5))))
-						_tree_tints.append(Color(0.05, 0.12, 0.03).lerp(Color(0.12, 0.20, 0.05), _rng.randf()))
-						tx -= _rng.randf_range(3.6, 4.6)
-			x = x1 - 1.2
-	# Water steps down from the canal: over each wall and across each terrace.
-	for x: float in TERRACE_CHUTES:
-		var path := PackedVector3Array([Vector3(x, SADDLE + WATER_DEPTH, SADDLE_HALF - 0.5)])
-		for k in TERRACE_COUNT + 1:
-			var z := SADDLE_HALF + TERRACE_TREAD * k + 0.12
-			var below := maxf(SADDLE - TERRACE_RISE * (k + 1), -0.3) + 0.08
-			path.append(Vector3(x, path[path.size() - 1].y, z))
-			if _mountain_y(x, z) > below + TERRACE_RISE:
-				break
-			path.append(Vector3(x, below, z))
-		var widths := PackedFloat32Array()
-		widths.resize(path.size())
-		widths.fill(1.3)
-		_fall(path, widths, Vector3(1.0, 0.0, 0.0), 0.0, Vector3(0.0, 0.3, 1.0))
-
-
-## Inside the city the saddle's south face rises straight from each tier's
-## floor. Planted ledges run along it there, every 8 m up: too narrow to
-## reach the houses or shade the streets.
+## Inside the city the saddle's faces rise straight from each tier's floor.
+## Ledges run along them there, every 8 m up, too narrow to reach the houses
+## or shade the streets: planted beds on the sunny south face, and on the
+## shaded north face the same ledges under lean-to glass. Nothing is grown
+## on the saddle outside the outer wall.
 func _build_ledges() -> void:
+	const DEPTH := 3.0
 	# [from x, to x, floor] for the stretch of face above tiers 1 to 4.
 	var stretches := [[-455.0, -401.0, 0.0], [-390.5, -336.0, STEP], [-323.0, -273.0, STEP * 2.0], [-260.5, -211.0, STEP * 3.0]]
-	for s: Array in stretches:
-		var y: float = s[2] + 9.0
-		while y < SADDLE - 5.0:
-			_box(_rough, Vector3(s[0], y - 1.1, SADDLE_HALF - 0.1), Vector3(s[1], y, SADDLE_HALF + 3.0))
-			_box(_rough, Vector3(s[0], y, SADDLE_HALF + 2.6), Vector3(s[1], y + 0.4, SADDLE_HALF + 3.0))
-			var bed := _beds[_rng.randi() % 2]
-			bed.set_color(Color(_rng.randf(), 0.5, 0.0))
-			_quad(bed, Vector3(s[0] + 0.3, y + 0.05, SADDLE_HALF + 0.1), Vector3(s[1] - 0.3, y + 0.05, SADDLE_HALF + 0.1),
-					Vector3(s[1] - 0.3, y + 0.05, SADDLE_HALF + 2.6), Vector3(s[0] + 0.3, y + 0.05, SADDLE_HALF + 2.6), Vector3.UP)
-			y += 8.0
-
-
-## On the shaded north face, outside the city wall: four glasshouses, each
-## standing on the vault below and leaning on the one above, with mushroom
-## cellars in the vaults. A chute from the leat waters them.
-func _build_glasshouses() -> void:
-	const EAST := -478.0
-	const WEST := -612.0
-	const DEPTH := 15.0
-	const VAULT := 22.0
-	const FRONT := 5.0
-	const BACK := 19.0
-	const HOUSES := 4
-	var north := -SADDLE_HALF
-	for k in HOUSES:
-		var floor := 6.0 + VAULT * k
-		var z_front := north - DEPTH * (HOUSES - k)
-		# The vault this house stands on, with a row of cellar doors.
-		_box(_stone, Vector3(WEST, -0.3, z_front), Vector3(EAST, floor, north + 0.1))
-		var x := EAST - 6.0
-		while x > WEST + 6.0:
-			if k == 0 and _mountain_y(x, z_front) < 0.5:
-				var base := 0.0
-				_quad(_dark, Vector3(x - 1.5, base, z_front - 0.06), Vector3(x + 1.5, base, z_front - 0.06),
-						Vector3(x + 1.5, base + 3.6, z_front - 0.06), Vector3(x - 1.5, base + 3.6, z_front - 0.06), Vector3(0.0, 0.0, -1.0))
-			x -= 9.0
-		# The house: a low wall, a glass front and a glass roof up to the back wall.
-		var z_back := z_front + DEPTH
-		_box(_stone, Vector3(WEST, floor, z_front), Vector3(EAST, floor + 0.8, z_front + 0.4))
-		var f0 := Vector3(WEST, floor + 0.8, z_front + 0.2)
-		var f1 := Vector3(EAST, floor + 0.8, z_front + 0.2)
-		var e0 := Vector3(WEST, floor + FRONT, z_front + 0.2)
-		var e1 := Vector3(EAST, floor + FRONT, z_front + 0.2)
-		var r0 := Vector3(WEST, floor + BACK, z_back)
-		var r1 := Vector3(EAST, floor + BACK, z_back)
-		_quad_uv(_glass, f0, f1, e1, e0, Vector3(0.0, 0.0, -1.0), Vector3(1.0, 0.0, 0.0), Vector3.UP)
-		var slope := (r0 - e0).normalized()
-		_quad_uv(_glass, e0, e1, r1, r0, Vector3(0.0, 1.0, -1.0), Vector3(1.0, 0.0, 0.0), slope)
-		for end_x: float in [WEST, EAST]:
-			var out := Vector3(signf(end_x - (WEST + EAST) * 0.5), 0.0, 0.0)
-			var a := Vector3(end_x, floor, z_front + 0.2)
-			var b := Vector3(end_x, floor, z_back)
-			var c := Vector3(end_x, floor + BACK, z_back)
-			var d := Vector3(end_x, floor + FRONT, z_front + 0.2)
-			_quad_uv(_glass, a, b, c, d, out, Vector3(0.0, 0.0, 1.0), Vector3.UP)
-	_fall(PackedVector3Array([Vector3(GLASS_CHUTE, SADDLE + WATER_DEPTH, north + 0.5), Vector3(GLASS_CHUTE, SADDLE + WATER_DEPTH, north - 0.12),
-			Vector3(GLASS_CHUTE, 6.0 + VAULT * (HOUSES - 1) + BACK + 0.3, north - 0.12)]), PackedFloat32Array([1.3, 1.3, 1.3]), Vector3(1.0, 0.0, 0.0), 0.0, Vector3(0.0, 0.3, -1.0))
+	for side: float in [1.0, -1.0]:
+		var face := side * (SADDLE_HALF - 0.1)
+		var lip := side * (SADDLE_HALF + DEPTH)
+		var out := Vector3(0.0, 0.0, side)
+		for s: Array in stretches:
+			var y: float = s[2] + 9.0
+			while y < SADDLE - 5.0:
+				_box(_rough, Vector3(s[0], y - 1.1, minf(face, lip)), Vector3(s[1], y, maxf(face, lip)))
+				_box(_rough, Vector3(s[0], y, minf(lip - side * 0.4, lip)), Vector3(s[1], y + 0.4, maxf(lip - side * 0.4, lip)))
+				var bed := _beds[_rng.randi() % 2]
+				bed.set_color(Color(_rng.randf(), 0.5, 0.0))
+				_quad(bed, Vector3(s[0] + 0.3, y + 0.05, face + side * 0.2), Vector3(s[1] - 0.3, y + 0.05, face + side * 0.2),
+						Vector3(s[1] - 0.3, y + 0.05, lip - side * 0.4), Vector3(s[0] + 0.3, y + 0.05, lip - side * 0.4), Vector3.UP)
+				if side < 0.0:
+					# Glass: an upright front on the kerb and a roof back to the rock.
+					var f0 := Vector3(s[0], y + 0.4, lip + 0.2)
+					var f1 := Vector3(s[1], y + 0.4, lip + 0.2)
+					var e0 := f0 + Vector3(0.0, 1.9, 0.0)
+					var e1 := f1 + Vector3(0.0, 1.9, 0.0)
+					var r0 := Vector3(s[0], y + 4.4, face - 0.05)
+					var r1 := Vector3(s[1], y + 4.4, face - 0.05)
+					_quad_uv(_glass, f0, f1, e1, e0, out, Vector3(1.0, 0.0, 0.0), Vector3.UP)
+					_quad_uv(_glass, e0, e1, r1, r0, Vector3(0.0, 1.0, -1.0), Vector3(1.0, 0.0, 0.0), (r0 - e0).normalized())
+					for end_x: float in [s[0], s[1]]:
+						var end_out := Vector3(signf(end_x - (float(s[0]) + float(s[1])) * 0.5), 0.0, 0.0)
+						_quad_uv(_glass, Vector3(end_x, y, lip + 0.2), Vector3(end_x, y, face), Vector3(end_x, y + 4.4, face), Vector3(end_x, y + 2.3, lip + 0.2),
+								end_out, Vector3(0.0, 0.0, 1.0), Vector3.UP)
+				y += 8.0

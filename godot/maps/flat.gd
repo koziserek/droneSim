@@ -3,6 +3,11 @@ extends Node3D
 ## Cheap to draw and easy to judge distances on; useful for tuning.
 
 
+## The slalom of gates and the towers. Off when a track is laid over the
+## field instead (see tracks.gd).
+@export var race_course := true
+
+
 func _ready() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50.0, -30.0, 0.0)
@@ -36,6 +41,8 @@ func _ready() -> void:
 	spawn.name = "Spawn"
 	add_child(spawn)
 
+	if not race_course:
+		return
 	var gate_mat := StandardMaterial3D.new()
 	gate_mat.albedo_color = Color(0.95, 0.45, 0.1)
 	for i in 8:

@@ -259,6 +259,106 @@ impl Drone {
             .is_some_and(|w| w.add_triangles(vertices))
     }
 
+    /// Before the sim starts: is a ball of `radius` at `center` clear of
+    /// everything solid added so far? For laying out race tracks.
+    #[func]
+    fn space_is_free(&self, center: Vector3, radius: f32) -> bool {
+        let Some(world) = self.building.as_ref() else {
+            return true;
+        };
+        let mut hits = Vec::new();
+        world.sphere_hits(Vec3::new(center.x, center.y, center.z), radius, &mut hits);
+        hits.is_empty()
+    }
+
+    /// Before the sim starts: how far below `point` the nearest solid
+    /// surface is, or -1 if there is none within `reach`.
+    #[func]
+    fn drop_below(&self, point: Vector3, reach: f32) -> f32 {
+        self.building
+            .as_ref()
+            .and_then(|w| w.clearance_below(Vec3::new(point.x, point.y, point.z), reach))
+            .unwrap_or(-1.0)
+    }
+
+    /// A coarser copy of a triangle soup, for colliding with scenery whose
+    /// meshes are far finer than a quad can feel: corners are snapped to a
+    /// grid of `cell` metres (each to the average of the corners that share
+    /// its cell), and triangles that collapse or repeat are dropped.
+    #[func]
+    fn simplify_faces(faces: PackedVector3Array, cell: f32) -> PackedVector3Array {
+        use std::collections::{HashMap, HashSet};
+        let cell = cell.max(1e-3);
+        let points = faces.as_slice();
+        let mut ids: HashMap<(i32, i32, i32), u32> = HashMap::new();
+        let mut sums: Vec<(Vector3, f32)> = Vec::new();
+        let mut index = Vec::with_capacity(points.len());
+        for p in points {
+            let key = (
+                (p.x / cell).floor() as i32,
+                (p.y / cell).floor() as i32,
+                (p.z / cell).floor() as i32,
+            );
+            let id = *ids.entry(key).or_insert_with(|| {
+                sums.push((Vector3::ZERO, 0.0));
+                sums.len() as u32 - 1
+            });
+            let sum = &mut sums[id as usize];
+            sum.0 += *p;
+            sum.1 += 1.0;
+            index.push(id);
+        }
+        let mut seen: HashSet<[u32; 3]> = HashSet::new();
+        let mut out = Vec::new();
+        for tri in index.chunks_exact(3) {
+            if tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2] {
+                continue;
+            }
+            let mut key = [tri[0], tri[1], tri[2]];
+            key.sort_unstable();
+            if seen.insert(key) {
+                out.extend(tri.iter().map(|&i| {
+                    let (sum, n) = sums[i as usize];
+                    sum / n
+                }));
+            }
+        }
+        PackedVector3Array::from(out.as_slice())
+    }
+
+    /// The height of the highest triangle of a soup straight above or below
+    /// (x, z), or NaN if there is none: for finding ground to stand on.
+    #[func]
+    fn highest_at(faces: PackedVector3Array, x: f32, z: f32) -> f32 {
+        let mut best = f32::NAN;
+        for tri in faces.as_slice().chunks_exact(3) {
+            let (a, b, c) = (tri[0], tri[1], tri[2]);
+            if (a.x < x && b.x < x && c.x < x)
+                || (a.x > x && b.x > x && c.x > x)
+                || (a.z < z && b.z < z && c.z < z)
+                || (a.z > z && b.z > z && c.z > z)
+            {
+                continue;
+            }
+            // Barycentric coordinates of (x, z) in the triangle seen from above.
+            let d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+            if d.abs() < 1e-9 {
+                continue;
+            }
+            let u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d;
+            let v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
+            let w = 1.0 - u - v;
+            if u < 0.0 || v < 0.0 || w < 0.0 {
+                continue;
+            }
+            let y = u * a.y + v * b.y + w * c.y;
+            if best.is_nan() || y > best {
+                best = y;
+            }
+        }
+        best
+    }
+
     /// Fly with the simple built-in rate controller (the default).
     #[func]
     fn use_builtin_fc(&mut self) {

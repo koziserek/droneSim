@@ -152,7 +152,10 @@ and moves the roads, streams, villages and out-wall onto it. Within 680 m of
 the city nothing moves. `land_height(x, z)` in `citadel.gd` is that ground.
 And the city's water works are built at load by `maps/citadel_water.gd`: a
 waterfall on the mountain, a canal along the saddle, aqueducts on the walls
-of tiers 3 and 5, farm terraces and glasshouses on the saddle's two faces.
+of tiers 3 and 5, and inside the walls only, planted ledges on the saddle's
+south face and glasshouses on ledges of its north face. The hill's cliffs are
+natural rock, with masonry only in patches and in the last few metres under
+each tier's wall.
 The brief's "Water and the saddle" says how it is meant to work.
 
 The dressing is split by subject: `maps/citadel_houses.gd` builds the houses
@@ -203,6 +206,60 @@ spawn point nearest the start. The clock stops while the sim is paused.
 
 A course piece of your own joins in by calling `Kit.mark()` with the place
 and size of its opening.
+
+### Scenery packs
+
+Every scenery pack converted from Fab with the GodotFab addon (its demo level,
+`godot/fab_assets/<pack>/L_*.tscn`) shows on the start screen as a map,
+"Pack: ...". The packs are licensed assets and are not in this repository.
+`maps/fab_map.gd` wraps a level: it replaces the level's own sky and
+environment (tuned for another renderer) with this sim's, keeps its sun and
+lamps, and gives the drone something to hit. The packs collide with their
+full meshes, millions of triangles; each collision shape is coarsened to
+suit its size (`Drone.simplify_faces`), grass and flowers are left out,
+trees keep a post for a trunk, and small things become boxes. The result is
+saved beside the level as `dronesim_colliders.bin`. Spawn points are found
+on open, level ground near the middle of the scenery. Start one directly
+with `--map=res://fab_assets/<pack>/L_<level>.tscn`.
+
+### Tracks
+
+The start screen asks for a map, then a track, then the gates. A track is
+"No track", the map's own course where it has one ("Classic course": the
+valley, the citadel, the flat field), or one of ten laid out by rule over
+whatever the map is made of (`maps/tracks.gd`):
+
+| Track | Level | Gates | What it is |
+|---|---|---|---|
+| First laps | Beginner | 6 | A wide, level oval with long gaps |
+| Sprint | Easy | 7 | Two long legs and two sweeping ends |
+| Flow | Easy | 9 | Linked curves, left and right, gently rising and falling |
+| Figure eight | Medium | 10 | Two loops crossing at different heights |
+| Slalom | Medium | 12 | An oval whose long sides are slaloms |
+| Rollercoaster | Medium | 10 | Big climbs and drops, and a gate to dive through |
+| Low level | Hard | 12 | At ground height, close to the scenery |
+| Technical | Hard | 14 | Tight turns and short gaps in a small space |
+| Grand tour | Hard | 18 | The long one, with every kind of leg |
+| Gauntlet | Expert | 16 | Crossing lap, slaloms, steep height changes, a dive |
+
+The rules follow what track builders say makes a lap good to fly: one line
+that flows, gaps that vary (a fast leg, then gates close together), turns
+both ways, height as part of the line, and each gate in sight of the one
+before. A lap starts at an arch in front of a spawn point. The outline is
+tried there in several directions and sizes, and at other spawn points if
+need be; every gate must stand in free space with the straight line from the
+gate before clear of the scenery, and is lifted over or moved round what is
+in the way. The same map and track always give the same lap. Where the
+scenery leaves no room a lap can come out a gate or two short.
+
+Gates come in three sizes (4.0 x 3.2 m for training, 2.1 x 1.8 m, the
+7 x 6 ft championship gate, and 1.5 x 1.5 m, the standard 5 x 5 ft gate) and
+two styles: realistic (solid frames on legs) and virtual (outlines of light
+with nothing to hit). Records are kept per map, track and gate choice.
+Directly: `--track=<id>` (`first_laps`, `sprint`, `flow`, `figure_eight`,
+`slalom`, `rollercoaster`, `low_level`, `technical`, `grand_tour`,
+`gauntlet`, `classic`, or empty for none) and `--gates=<size>,<style>`
+(`training`, `championship` or `standard`; `realistic` or `virtual`).
 
 ## Flight controllers
 
@@ -266,7 +323,8 @@ godot --headless --path godot --import
 godot --path godot                                        # start screen
 godot --path godot -- --map=res://maps/valley.tscn        # valley
 godot --path godot -- --map=res://maps/citadel.tscn       # citadel
-godot --path godot -- --map=res://maps/citadel_race.tscn  # citadel with race gates
+godot --path godot -- --map=res://maps/citadel_race.tscn  # citadel with its own race lap
+godot --path godot -- --map=res://maps/flat.tscn --track=slalom --gates=standard,virtual
 godot --path godot -- --map=res://maps/citadel_fancy.tscn # citadel, photographed surfaces
 godot --path godot -- --map=res://maps/flat.tscn          # flat test field
 ```

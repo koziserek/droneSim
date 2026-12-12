@@ -19,6 +19,9 @@ uniform float storey = 35.56;
 /// 1 = a row of blind arches along the foot of each storey, with a string
 /// course above.
 uniform float arcade = 0.0;
+/// On the ring cliffs: about this many metres of masonry at the top of each
+/// storey, where builders levelled the rock up to carry the wall. 0 = none.
+uniform float capped = 0.0;
 /// 1 = a projecting band near the top of each `band_every` metres.
 uniform float band_every = 0.0;
 
@@ -156,6 +159,14 @@ void fragment() {
 			built *= 1.0 + 0.10 * step(12.2, hy) * step(hy, 12.9) - 0.28 * step(11.75, hy) * step(hy, 12.2);
 			built *= 1.0 - 0.25 * step(storey - 1.6, hy) * step(hy, storey - 1.2);
 			show *= smoothstep(13.0, 16.0, hy);
+		}
+		if (capped > 0.0 && ring) {
+			// The line between rock and masonry rises and falls along the
+			// cliff, and steps with the courses of blocks.
+			float hy = mod(wpos.y + 0.05, storey);
+			float reach = capped * (0.35 + 1.3 * texture(noise_tex, vec2(u / 85.0, floor(wpos.y / storey) * 0.37)).r);
+			float line = floor((storey - reach) / block.y) * block.y;
+			show = max(show, 0.0) * (1.0 - smoothstep(line - 0.15, line, hy));
 		}
 		if (band_every > 0.0) {
 			float by = mod(wpos.y - foot, band_every);
