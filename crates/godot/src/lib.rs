@@ -326,6 +326,18 @@ impl Drone {
         PackedVector3Array::from(out.as_slice())
     }
 
+    /// A grey picture (one byte a pixel) as RGBA8 in one colour, the grey
+    /// becoming how opaque it is: for decals that came as masks.
+    #[func]
+    fn mask_to_alpha(grey: PackedByteArray, color: Color) -> PackedByteArray {
+        let rgb = [color.r, color.g, color.b].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let mut out = Vec::with_capacity(grey.len() * 4);
+        for &g in grey.as_slice() {
+            out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], g]);
+        }
+        PackedByteArray::from(out.as_slice())
+    }
+
     /// The height of the highest triangle of a soup straight above or below
     /// (x, z), or NaN if there is none: for finding ground to stand on.
     #[func]

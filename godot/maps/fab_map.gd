@@ -96,10 +96,18 @@ func _ready() -> void:
 		lamp.distance_fade_enabled = true
 		lamp.distance_fade_begin = 70.0
 		lamp.distance_fade_length = 30.0
+	var stilled := {}
+	for mesh: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		if mesh.mesh == null:
+			continue
+		for surface in mesh.mesh.get_surface_count():
+			_still_wind(mesh.get_active_material(surface), stilled)
+	var masks := {}
 	for decal: Decal in scene.find_children("*", "Decal", true, false):
 		decal.distance_fade_enabled = true
 		decal.distance_fade_begin = 60.0
 		decal.distance_fade_length = 25.0
+		_fix_decal(decal, masks)
 	_add_environment(sun)
 
 	_load_colliders(scene)
@@ -122,6 +130,88 @@ func _ready() -> void:
 		add_child(spawn)
 
 
+## Unreal sways plants by turning them about their own foot. Converted, the
+## foot is lost and they turn about the middle of the map instead, so a tree
+## far from it drifts metres through the air. Stop the wind: plants stand
+## still, where they were put.
+func _still_wind(material: Material, done: Dictionary) -> void:
+	while material != null and not done.has(material):
+		done[material] = true
+		var shaded := material as ShaderMaterial
+		if shaded != null and shaded.shader != null:
+			for uniform: Dictionary in shaded.shader.get_shader_uniform_list():
+				var named: String = uniform.name
+				if uniform.type == TYPE_FLOAT and named.to_lower().contains("wind"):
+					shaded.set_shader_parameter(named, 0.0)
+		material = material.next_pass
+
+
+## Grime on the ground and paint on it, for decals that came as masks.
+const GRIME := Color(0.05, 0.045, 0.04)
+const PAINT := Color(0.8, 0.78, 0.72)
+const CAUTION := Color(0.85, 0.6, 0.08)
+const GRIME_NAMES := ["color", "crack", "grunge", "dirt", "water", "stain", "leak", "puddle"]
+
+
+## Unreal decals take their colour from the material and their shape from a
+## grey picture; converted, the grey picture is all that is left and is
+## painted on as it is, an opaque grey square. Use it as the shape again.
+## Which colour each one had is lost: grime is dark, lettering pale.
+func _fix_decal(decal: Decal, masks: Dictionary) -> void:
+	var texture := decal.texture_albedo
+	if texture == null:
+		return
+	var named := (decal.get_parent().name as String).to_lower()
+	var color := PAINT
+	if named.contains("caution") or named.contains("warning"):
+		color = CAUTION
+	else:
+		for word: String in GRIME_NAMES:
+			if named.contains(word):
+				color = GRIME
+				break
+	var key := [texture, color]
+	if not masks.has(key):
+		masks[key] = _mask_texture(texture, color)
+	var made: Variant = masks[key]
+	if made is bool:
+		# Nothing to draw (one flat colour all over), or fine as it is.
+		decal.visible = made
+	else:
+		decal.texture_albedo = made
+
+
+## The texture to use for a grey, opaque decal picture; false to hide a
+## decal that has no shape at all, true to leave a proper one alone.
+func _mask_texture(texture: Texture2D, color: Color) -> Variant:
+	var image := texture.get_image()
+	if image == null:
+		return true
+	if image.is_compressed():
+		image.decompress()
+	var small: Image = image.duplicate()
+	small.convert(Image.FORMAT_RGBA8)
+	small.resize(32, 32, Image.INTERPOLATE_BILINEAR)
+	var low := 1.0
+	var high := 0.0
+	for y in 32:
+		for x in 32:
+			var c := small.get_pixel(x, y)
+			if c.a < 0.98 or absf(c.r - c.g) > 0.03 or absf(c.g - c.b) > 0.03:
+				return true
+			low = minf(low, c.r)
+			high = maxf(high, c.r)
+	if high - low < 0.02:
+		return false
+	if image.get_width() > 1024:
+		image.resize(1024, 1024 * image.get_height() / image.get_width(), Image.INTERPOLATE_BILINEAR)
+	image.clear_mipmaps()
+	image.convert(Image.FORMAT_L8)
+	var out := Image.create_from_data(image.get_width(), image.get_height(), false, Image.FORMAT_RGBA8, Drone.mask_to_alpha(image.get_data(), color))
+	out.generate_mipmaps()
+	return ImageTexture.create_from_image(out)
+
+
 func _add_environment(sun: DirectionalLight3D) -> void:
 	if sun == null:
 		sun = DirectionalLight3D.new()
@@ -136,8 +226,20 @@ func _add_environment(sun: DirectionalLight3D) -> void:
 	sun.light_color = Color(1.0, 0.96, 0.90)
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 350.0
-	sun.light_angular_distance = 0.5
+	# Shadows a long way out (a tower's shadow is seen from high above it),
+	# finest close by, each range melting into the next. No widening of the
+	# soft edge with distance from what casts it: that is worked out apart
+	# for each range and jumps where two meet.
+	sun.directional_shadow_max_distance = 1200.0
+	sun.directional_shadow_split_1 = 0.04
+	sun.directional_shadow_split_2 = 0.13
+	sun.directional_shadow_split_3 = 0.4
+	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_fade_start = 0.9
+	sun.light_angular_distance = 0.0
+	sun.shadow_blur = 1.0
+	sun.shadow_bias = 0.1
+	sun.shadow_normal_bias = 2.0
 
 	var noise := FastNoiseLite.new()
 	noise.frequency = 0.007
@@ -170,6 +272,8 @@ func _add_environment(sun: DirectionalLight3D) -> void:
 	var holder := WorldEnvironment.new()
 	holder.name = "Environment"
 	holder.environment = env
+	# Converted materials give bounced light nothing to work with.
+	holder.set_meta("bounced_light", false)
 	add_child(holder)
 
 

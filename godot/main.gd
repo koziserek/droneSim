@@ -477,7 +477,15 @@ func _set_rich_light(on: bool) -> void:
 		rich_light = false
 		return
 	var env := holder.environment
-	env.sdfgi_enabled = on
+	# Bounced light is worked out from a map's own meshes and materials. A
+	# map whose environment says it has none fit for that (converted scenery: shade goes
+	# black) keeps the sky's light and gets light bounced between what is on
+	# screen instead.
+	var bounce: bool = holder.get_meta("bounced_light", true)
+	env.sdfgi_enabled = on and bounce
+	env.ssil_enabled = on and not bounce
+	env.ssil_radius = 8.0
+	env.ssil_intensity = 1.2
 	env.sdfgi_cascades = 6
 	env.sdfgi_min_cell_size = 0.8
 	env.sdfgi_use_occlusion = true
