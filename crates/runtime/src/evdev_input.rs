@@ -67,8 +67,24 @@ fn layout_of(device: &Device) -> Layout {
     }
 }
 
+/// The stick device to fly with. A radio wins over a gamepad: Steam, while it
+/// runs, adds a pretend gamepad that mirrors the radio with the sticks
+/// rearranged, and which of the two is listed first is a matter of chance.
 fn find_device() -> Option<Device> {
-    evdev::enumerate().map(|(_, d)| d).find(|d| {
+    let mut found: Vec<Device> = evdev::enumerate()
+        .map(|(_, d)| d)
+        .filter(is_stick_device)
+        .collect();
+    let radio = found.iter().position(|d| layout_of(d) == Layout::Radio);
+    if found.is_empty() {
+        None
+    } else {
+        Some(found.swap_remove(radio.unwrap_or(0)))
+    }
+}
+
+fn is_stick_device(d: &Device) -> bool {
+    {
         let sticks = d
             .supported_absolute_axes()
             .is_some_and(|a| a.contains(Abs::ABS_X) && a.contains(Abs::ABS_Y));
@@ -78,7 +94,7 @@ fn find_device() -> Option<Device> {
             .supported_keys()
             .is_some_and(|k| k.iter().any(|k| JOYSTICK_BUTTONS.contains(&k.0)));
         sticks && buttons
-    })
+    }
 }
 
 struct Axis {
