@@ -4,3 +4,6 @@ godot/.godot/
 /third_party/
 godot/fab_assets/
 godot/.godotfab/
+
+# Import settings of the photographed surfaces matter (compression, mipmaps).
+!godot/maps/citadel/fancy/*.import

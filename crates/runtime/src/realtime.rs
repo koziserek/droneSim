@@ -35,6 +35,8 @@ pub struct Snapshot {
     pub motor_commands: [f32; 4],
     pub on_ground: bool,
     pub armed: bool,
+    /// Frozen by `Runtime::set_paused`: nothing moves until it is released.
+    pub paused: bool,
     pub input: PilotInput,
     /// Simulated time, s.
     pub sim_time: f64,
@@ -50,6 +52,9 @@ impl Snapshot {
     /// The state as it should be drawn at `now`: the snapshot coasted
     /// forward over the fraction of a step since it was taken.
     pub fn state_at(&self, now: Instant) -> State {
+        if self.paused {
+            return self.state;
+        }
         let age = now.saturating_duration_since(self.valid_at).as_secs_f32();
         // Coasting also hides the odd late step on a busy machine. Past a
         // few frames' worth the loop has really stalled: freeze rather than
@@ -60,6 +65,9 @@ impl Snapshot {
 
 struct Shared {
     running: AtomicBool,
+    paused: AtomicBool,
+    /// Steady wind the sim flies in, world frame, m/s.
+    wind: Mutex<Vec3>,
     snapshot: Mutex<Snapshot>,
 }
 
@@ -78,11 +86,14 @@ impl Runtime {
         let fc_name = sim.fc.name().to_owned();
         let shared = Arc::new(Shared {
             running: AtomicBool::new(true),
+            paused: AtomicBool::new(false),
+            wind: Mutex::new(sim.wind),
             snapshot: Mutex::new(Snapshot {
                 state: sim.state,
                 motor_commands: [0.0; 4],
                 on_ground: false,
                 armed: false,
+                paused: false,
                 input: PilotInput::default(),
                 sim_time: 0.0,
                 valid_at: Instant::now(),
@@ -110,6 +121,22 @@ impl Runtime {
 
     pub fn fc_name(&self) -> &str {
         &self.fc_name
+    }
+
+    /// Freeze the sim where it is, or let it carry on from there. While
+    /// paused no time passes for the physics or the flight controller;
+    /// a reset still takes effect.
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.paused.store(paused, Ordering::Relaxed);
+    }
+
+    /// Steady wind, world frame, m/s: the velocity of the air.
+    pub fn set_wind(&self, wind: Vec3) {
+        *self.shared.wind.lock().unwrap() = wind;
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.shared.paused.load(Ordering::Relaxed)
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -153,6 +180,21 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             sim.reset(spawn, spawn_yaw);
             armed = false;
         }
+        let paused = shared.paused.load(Ordering::Relaxed);
+        if paused {
+            // Keep the beat, so the loop picks up on time when released.
+            let mut snapshot = shared.snapshot.lock().unwrap();
+            snapshot.paused = true;
+            if reset {
+                snapshot.state = sim.state;
+                snapshot.armed = false;
+                snapshot.on_ground = sim.on_ground;
+            }
+            drop(snapshot);
+            deadline += period;
+            continue;
+        }
+        sim.wind = *shared.wind.lock().unwrap();
         // Sample the sticks as late as possible, right before they are used.
         let (input, _) = hub.latest();
         // Like a real FC: the switch arms only once throttle is low, and
@@ -179,6 +221,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             motor_commands: sim.motor_commands,
             on_ground: sim.on_ground,
             armed,
+            paused: false,
             input,
             sim_time: sim.time,
             // Stamp with the schedule, not the jittery wake-up, so display
@@ -245,5 +288,59 @@ fn wait_until(deadline: Instant) {
     }
     while Instant::now() < deadline {
         std::hint::spin_loop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dronesim_core::DroneParams;
+
+    #[test]
+    fn pause_freezes_the_sim_and_release_carries_on() {
+        let hub = Arc::new(InputHub::default());
+        let runtime = Runtime::start(
+            Sim::new(DroneParams::default()),
+            hub.clone(),
+            Vec3::new(0.0, 5.0, 0.0),
+            0.0,
+        );
+        // Falling, disarmed.
+        thread::sleep(Duration::from_millis(60));
+        runtime.set_paused(true);
+        thread::sleep(Duration::from_millis(20));
+        let a = runtime.snapshot();
+        thread::sleep(Duration::from_millis(80));
+        let b = runtime.snapshot();
+        assert!(a.paused && b.paused);
+        assert_eq!(a.sim_time, b.sim_time);
+        assert_eq!(a.state.position, b.state.position);
+        // Drawn exactly where it stopped, however long ago that was.
+        assert_eq!(b.state_at(Instant::now()).position, b.state.position);
+
+        runtime.set_paused(false);
+        thread::sleep(Duration::from_millis(60));
+        let c = runtime.snapshot();
+        assert!(!c.paused);
+        // Carried on from where it was: no jump for the time spent paused.
+        let ran = c.sim_time - b.sim_time;
+        assert!(ran > 0.03 && ran < 0.09, "ran {ran} s after release");
+        assert!(c.state.position.y < b.state.position.y);
+    }
+
+    #[test]
+    fn wind_carries_a_falling_quad_along() {
+        let hub = Arc::new(InputHub::default());
+        let runtime = Runtime::start(
+            Sim::new(DroneParams::default()),
+            hub,
+            Vec3::new(0.0, 50.0, 0.0),
+            0.0,
+        );
+        runtime.set_wind(Vec3::new(12.0, 0.0, 0.0));
+        thread::sleep(Duration::from_millis(400));
+        let s = runtime.snapshot();
+        assert!(s.state.velocity.x > 0.3, "drift {} m/s", s.state.velocity.x);
+        assert!(s.state.velocity.z.abs() < 0.05);
     }
 }

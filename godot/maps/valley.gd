@@ -403,6 +403,7 @@ func _add_dive_tower(piece: Node3D, color: Color, number: int) -> void:
 	const W := 3.4
 	const TOP := 11.0
 	const T := 0.3
+	Kit.mark(piece, number, Vector3(0.0, TOP + T * 0.5, 0.0), Vector2(W, W), true)
 	var paint := _paint_mat(color)
 	var led := _glow_mat(color.lerp(Color.WHITE, 0.3), 3.2)
 	var half := (W + T) * 0.5

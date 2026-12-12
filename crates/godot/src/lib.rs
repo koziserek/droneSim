@@ -38,6 +38,8 @@ struct Drone {
     building: Option<World>,
     world: Arc<World>,
     sound: Option<Sound>,
+    paused: bool,
+    wind: Vec3,
     base: Base<Node3D>,
 }
 
@@ -72,6 +74,8 @@ impl INode3D for Drone {
             building: Some(World::default()),
             world: Arc::new(World::default()),
             sound: None,
+            paused: false,
+            wind: Vec3::ZERO,
             base,
         }
     }
@@ -118,7 +122,13 @@ impl INode3D for Drone {
             let queued = sound.capacity.saturating_sub(available);
             let frames = sound.queue.saturating_sub(queued).min(available);
             sound.samples.resize(frames, (0.0, 0.0));
-            sound.synth.render(snapshot.state.rotor_speed, &mut sound.samples);
+            // Paused: the props fall silent.
+            let speeds = if snapshot.paused {
+                [0.0; 4]
+            } else {
+                snapshot.state.rotor_speed
+            };
+            sound.synth.render(speeds, &mut sound.samples);
             let buffer: PackedVector2Array = sound
                 .samples
                 .iter()
@@ -173,12 +183,10 @@ impl Drone {
             None => Sim::new(params),
         };
         sim.world = self.world.clone();
-        self.runtime = Some(Runtime::start(
-            sim,
-            self.hub.clone(),
-            self.spawn.0,
-            self.spawn.1,
-        ));
+        let runtime = Runtime::start(sim, self.hub.clone(), self.spawn.0, self.spawn.1);
+        runtime.set_paused(self.paused);
+        runtime.set_wind(self.wind);
+        self.runtime = Some(runtime);
     }
 }
 
@@ -319,6 +327,60 @@ impl Drone {
     fn respawn_at(&mut self, position: Vector3, yaw: f32) {
         self.spawn = (Vec3::new(position.x, position.y, position.z), yaw);
         self.hub.request_reset_at(self.spawn.0, yaw);
+    }
+
+    /// Freeze the flight where it is, or let it carry on. A reset or a
+    /// change of flight controller while paused still happens.
+    #[func]
+    fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        if let Some(runtime) = &self.runtime {
+            runtime.set_paused(paused);
+        }
+    }
+
+    /// Steady wind: the velocity of the air in world coordinates, m/s.
+    #[func]
+    fn set_wind(&mut self, wind: Vector3) {
+        self.wind = Vec3::new(wind.x, wind.y, wind.z);
+        if let Some(runtime) = &self.runtime {
+            runtime.set_wind(self.wind);
+        }
+    }
+
+    #[func]
+    fn get_wind(&self) -> Vector3 {
+        Vector3::new(self.wind.x, self.wind.y, self.wind.z)
+    }
+
+    #[func]
+    fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Speed of each rotor, rad/s, in Betaflight order: RR, FR, RL, FL.
+    #[func]
+    fn get_rotor_speeds(&self) -> PackedFloat32Array {
+        let w = self.last.map_or([0.0; 4], |s| s.state.rotor_speed);
+        PackedFloat32Array::from(&w[..])
+    }
+
+    /// Where the rotors are, for drawing the quad: per rotor (same order)
+    /// the hub position relative to the node in x, y, z and, in w, which
+    /// way the prop turns: +1 clockwise seen from above, -1 the other way.
+    #[func]
+    fn get_rotor_layout(&self) -> PackedVector4Array {
+        DroneParams::default()
+            .motors
+            .iter()
+            .map(|m| Vector4::new(m.position.x, m.position.y, m.position.z, m.reaction))
+            .collect()
+    }
+
+    /// Prop radius, m.
+    #[func]
+    fn get_prop_radius(&self) -> f32 {
+        DroneParams::default().prop_radius
     }
 
     /// Loudness of the prop sound: 1 is the default, 0 is silent.

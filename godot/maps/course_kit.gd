@@ -7,6 +7,20 @@ extends RefCounted
 
 static var _dark: StandardMaterial3D
 
+## Pieces to fly through are in this group, each with the metadata
+## `course_number` (0 = the start and finish, else the gate's number) and
+## `course_opening`: [centre, size] of the hole in the piece's own space,
+## plus `course_level` = true where the hole lies flat and is flown down
+## through. `race.gd` times laps from these.
+const GROUP := "course_gates"
+
+
+static func mark(piece: Node3D, number: int, center: Vector3, size: Vector2, level := false) -> void:
+	piece.add_to_group(GROUP)
+	piece.set_meta("course_number", number)
+	piece.set_meta("course_opening", [center, size])
+	piece.set_meta("course_level", level)
+
 
 ## Dark frame material for feet and legs.
 static func dark() -> StandardMaterial3D:
@@ -57,6 +71,7 @@ static func gate(piece: Node3D, color: Color, lift: float, number: int, width :=
 	var scale := width / 3.0
 	var t := 0.3 * scale
 	var strip := 0.05 * scale
+	mark(piece, number, Vector3(0.0, lift + height * 0.5, 0.0), Vector2(width, height))
 	var paint_mat := paint(color)
 	var led := glow(color.lerp(Color.WHITE, 0.3), 3.2)
 	for side in [-1.0, 1.0]:
@@ -104,6 +119,7 @@ static func add_lamp(piece: Node3D, at: Vector3, color: Color, scale := 1.0) -> 
 static func arch(piece: Node3D, width := 6.0, height := 3.2) -> void:
 	var scale := width / 6.0
 	var t := 0.3 * scale
+	mark(piece, 0, Vector3(0.0, height * 0.5, 0.0), Vector2(width, height))
 	var white := glow(Color(1.0, 0.95, 0.85), 3.0)
 	for side in [-1.0, 1.0]:
 		var x: float = side * (width + t) * 0.5

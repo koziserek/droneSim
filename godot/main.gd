@@ -13,8 +13,13 @@ extends Node3D
 ## arrow keys pitch + roll.
 ## Always: Space = arm / disarm, R = reset, 1-9 = jump to a spawn point, F2 = next flight
 ## controller, J / K = tilt the camera down / up by 5 degrees, H / L = narrow /
-## widen its field of view by 5 degrees, F = fisheye lens on / off, M = sound
-## on / off, Esc = quit.
+## widen its field of view by 5 degrees, F = fisheye lens on / off, V = next
+## view (on board, chase, from the ground), P = pause, M = sound on / off,
+## Esc = quit. On screen: U = flight readout, I = race readout and the pointer
+## to the next gate, O = settings and system lines; each key shows or hides.
+## On a map with a course, laps are timed (see `race.gd`) and Enter restarts
+## the race from the start. In the chase view, drag with the left mouse button to look
+## around the quad and use the wheel to move closer or further.
 ## The field of view is the vertical one of the flat picture, as Godot counts
 ## it. The fisheye lens keeps what the corners of the screen see and bends
 ## the rest, see `fisheye.gdshader`.
@@ -24,6 +29,8 @@ extends Node3D
 ## `-- --fc=betaflight-sitl` to pick one from the start. Both need
 ## scripts/build-betaflight.sh to have been run, see the README.
 
+const Settings := preload("res://settings.gd")
+const Daylight := preload("res://maps/daylight.gd")
 const DEFAULT_MAP := "res://maps/valley.tscn"
 const CAMERA_TILT_DEG := 25.0
 const CAMERA_TILT_STEP_DEG := 5.0
@@ -40,10 +47,28 @@ const KEY_THROTTLE_RATE := 0.9
 ## Keys are all-or-nothing; keep them well inside the rate curve.
 const KEY_STICK := 0.5
 
+## Outside views: the lens is an ordinary one.
+const OUTSIDE_FOV_DEG := 60.0
+const CHASE_DISTANCE := 1.6
+const CHASE_DISTANCE_MIN := 0.3
+const CHASE_DISTANCE_MAX := 40.0
+## How fast the chase camera swings round behind the quad, 1/s.
+const CHASE_SWING := 6.0
+## Eye height of the pilot standing at the spawn point, m.
+const GROUND_EYE_HEIGHT := 1.7
+
 enum { FC_BUILTIN, FC_BETAFLIGHT, FC_BETAFLIGHT_SITL, FC_COUNT }
+enum { VIEW_ON_BOARD, VIEW_CHASE, VIEW_GROUND, VIEW_COUNT }
+const VIEW_NAMES := ["on board", "chase", "from the ground"]
 
 var drone: Drone
+## On-screen readouts: flight (top left), race (top middle), settings and
+## system (bottom left). U, I and O show and hide them.
 var hud: Label
+var hud_race: Label
+var hud_info: Label
+## Lap timing, or null on a map without a course.
+var race: Node
 var key_throttle := 0.0
 var fc_error := ""
 var current_fc := FC_BUILTIN
@@ -52,6 +77,16 @@ var spawns: Array[Node3D] = []
 var current_spawn := 0
 var muted := false
 var camera: Camera3D
+var model: Node3D
+var view := VIEW_ON_BOARD
+## Camera for the outside views.
+var outside: Camera3D
+## Where the chase camera sits relative to the quad's heading (radians), and how far.
+var chase_yaw := 0.0
+var chase_pitch := 0.3
+var chase_distance := CHASE_DISTANCE
+## Heading the chase camera has swung to so far.
+var chase_heading := 0.0
 var fisheye := false
 ## Where the world is drawn while the fisheye lens is on, and its camera.
 var fisheye_view: SubViewport
@@ -64,13 +99,35 @@ func _ready() -> void:
 	# The sim never waits on a frame, so frames should never wait on anything
 	# either: don't batch input events up to once per frame.
 	Input.use_accumulated_input = false
+	# From the start screen: what was chosen there. Started directly: the
+	# map's own defaults, and the command line (`--map=`, `--time=`,
+	# `--wind=<km/h>,<from, degrees>`, `--fc=`).
 	var args := OS.get_cmdline_user_args()
 	var map_path := DEFAULT_MAP
-	for arg in args:
-		if arg.begins_with("--map="):
-			map_path = arg.trim_prefix("--map=")
+	var time := "default"
+	var wind := Vector3.ZERO
+	var controller := "builtin"
+	if Settings.from_menu:
+		map_path = Settings.map
+		time = Settings.time
+		wind = Settings.wind_velocity()
+		controller = Settings.controller
+	else:
+		for arg in args:
+			if arg.begins_with("--map="):
+				map_path = arg.trim_prefix("--map=")
+			elif arg.begins_with("--time="):
+				time = arg.trim_prefix("--time=")
+			elif arg.begins_with("--wind="):
+				var parts := arg.trim_prefix("--wind=").split(",")
+				Settings.wind_kmh = float(parts[0])
+				Settings.wind_from = float(parts[1]) if parts.size() > 1 else 270.0
+				wind = Settings.wind_velocity()
+			elif arg.begins_with("--fc="):
+				controller = arg.trim_prefix("--fc=")
 	var map: Node = load(map_path).instantiate()
 	add_child(map)
+	Daylight.apply(map, time)
 
 	# The drone simulates on its own thread, so it needs its own copy of
 	# everything solid, handed over before it enters the tree.
@@ -85,7 +142,19 @@ func _ready() -> void:
 		spawns.append(node as Node3D)
 	if not spawns.is_empty():
 		drone.transform = spawns[0].global_transform.orthonormalized()
+	drone.set_wind(wind)
 	add_child(drone)
+	# Run after the drone each frame, so cameras here see where it is now.
+	process_priority = 1
+
+	model = preload("res://drone_model.gd").new()
+	drone.add_child(model)
+	model.setup(drone.get_rotor_layout(), drone.get_prop_radius())
+	outside = Camera3D.new()
+	outside.fov = OUTSIDE_FOV_DEG
+	outside.near = 0.05
+	outside.far = map.get_meta("view_distance", 8000.0)
+	add_child(outside)
 
 	camera = Camera3D.new()
 	camera.position = Vector3(0.0, 0.03, -0.04)
@@ -94,19 +163,24 @@ func _ready() -> void:
 	camera.near = 0.02
 	camera.far = map.get_meta("view_distance", 8000.0)
 	drone.add_child(camera)
-	camera.make_current()
+	_set_view(VIEW_ON_BOARD)
 
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	hud = Label.new()
-	hud.position = Vector2(16, 12)
-	hud.add_theme_color_override("font_outline_color", Color.BLACK)
-	hud.add_theme_constant_override("outline_size", 6)
-	layer.add_child(hud)
+	hud = _readout(layer, Control.PRESET_TOP_LEFT, HORIZONTAL_ALIGNMENT_LEFT)
+	hud_race = _readout(layer, Control.PRESET_CENTER_TOP, HORIZONTAL_ALIGNMENT_CENTER)
+	hud_race.add_theme_font_size_override("font_size", 22)
+	hud_info = _readout(layer, Control.PRESET_BOTTOM_LEFT, HORIZONTAL_ALIGNMENT_LEFT)
 
-	if "--fc=betaflight" in args:
+	race = preload("res://race.gd").new()
+	add_child(race)
+	if not race.setup(map, map_path):
+		race.queue_free()
+		race = null
+
+	if controller == "betaflight":
 		_use_fc(FC_BETAFLIGHT)
-	elif "--fc=betaflight-sitl" in args:
+	elif controller == "betaflight-sitl":
 		_use_fc(FC_BETAFLIGHT_SITL)
 
 
@@ -140,11 +214,90 @@ func _process(delta: float) -> void:
 			KEY_STICK * (float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))),
 			KEY_STICK * (float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))),
 		)
+	model.update(drone.get_rotor_speeds(), 0.0 if drone.is_paused() else delta)
+	if race:
+		race.advance(drone.global_position, 0.0 if drone.is_paused() else delta, get_viewport().get_camera_3d().global_position if get_viewport().get_camera_3d() else drone.global_position)
+	_update_outside(delta)
 	_update_fisheye()
 	_update_hud()
 
 
+func _readout(layer: CanvasLayer, corner: Control.LayoutPreset, align: HorizontalAlignment) -> Label:
+	var label := Label.new()
+	label.horizontal_alignment = align
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 6)
+	layer.add_child(label)
+	label.set_anchors_and_offsets_preset(corner, Control.PRESET_MODE_MINSIZE, 14)
+	label.grow_horizontal = Control.GROW_DIRECTION_BOTH if align == HORIZONTAL_ALIGNMENT_CENTER else Control.GROW_DIRECTION_END
+	label.grow_vertical = Control.GROW_DIRECTION_BEGIN if corner == Control.PRESET_BOTTOM_LEFT else Control.GROW_DIRECTION_END
+	return label
+
+
+## Put the quad at spawn point `which` and forget the lap in progress.
+func _go_to_spawn(which: int) -> void:
+	current_spawn = which
+	key_throttle = 0.0
+	if not spawns.is_empty():
+		var at := spawns[which].global_transform.orthonormalized()
+		drone.respawn_at(at.origin, at.basis.get_euler().y)
+	else:
+		drone.reset()
+	if race:
+		race.restart()
+
+
+func _set_view(which: int) -> void:
+	view = which
+	if view == VIEW_ON_BOARD:
+		camera.make_current()
+	else:
+		chase_heading = _heading()
+		outside.make_current()
+	model.set_shadow_only(view == VIEW_ON_BOARD)
+	_apply_lens()
+
+
+## Which way the quad points over the ground (radians about +Y), or the
+## last answer while it points straight up or down.
+func _heading() -> float:
+	var forward := -drone.global_basis.z
+	if Vector2(forward.x, forward.z).length() < 0.2:
+		return chase_heading
+	return atan2(-forward.x, -forward.z)
+
+
+func _update_outside(delta: float) -> void:
+	if view == VIEW_ON_BOARD:
+		return
+	var target := drone.global_position
+	if view == VIEW_CHASE:
+		# Swing round behind the quad without copying its every twitch.
+		chase_heading = lerp_angle(chase_heading, _heading(), 1.0 - exp(-CHASE_SWING * delta))
+		var offset := Basis(Vector3.UP, chase_heading + chase_yaw) * Basis(Vector3.RIGHT, -chase_pitch) * Vector3(0.0, 0.0, chase_distance)
+		outside.fov = OUTSIDE_FOV_DEG
+		outside.global_position = target + offset
+	else:
+		# The pilot's eyes at the spawn point, zooming in to keep the quad in sight.
+		var stand := Vector3.ZERO if spawns.is_empty() else spawns[current_spawn].global_position
+		outside.global_position = stand + Vector3(0.0, GROUND_EYE_HEIGHT, 0.0)
+		var distance := outside.global_position.distance_to(target)
+		outside.fov = clampf(rad_to_deg(2.0 * atan(1.2 / maxf(distance, 0.1))), 6.0, OUTSIDE_FOV_DEG)
+	if not outside.global_position.is_equal_approx(target):
+		var up := Vector3.UP if absf((target - outside.global_position).normalized().y) < 0.999 else Vector3.FORWARD
+		outside.look_at(target, up)
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if view == VIEW_CHASE:
+		if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			chase_yaw -= event.relative.x * 0.008
+			chase_pitch = clampf(chase_pitch + event.relative.y * 0.008, -1.4, 1.4)
+		elif event is InputEventMouseButton and event.pressed:
+			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+				chase_distance = maxf(chase_distance / 1.15, CHASE_DISTANCE_MIN)
+			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				chase_distance = minf(chase_distance * 1.15, CHASE_DISTANCE_MAX)
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_SPACE:
@@ -152,6 +305,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_R:
 				key_throttle = 0.0
 				drone.reset()
+				if race:
+					race.restart()
+			KEY_ENTER, KEY_KP_ENTER:
+				if race:
+					_go_to_spawn(race.start_spawn(spawns))
+			KEY_U:
+				hud.visible = not hud.visible
+			KEY_I:
+				hud_race.visible = not hud_race.visible
+				if race:
+					race.set_marker_visible(hud_race.visible)
+			KEY_O:
+				hud_info.visible = not hud_info.visible
 			KEY_F2:
 				_use_fc((current_fc + 1) % FC_COUNT)
 			KEY_J:
@@ -164,24 +330,38 @@ func _unhandled_input(event: InputEvent) -> void:
 				camera.fov = clampf(camera.fov + CAMERA_FOV_STEP_DEG, CAMERA_FOV_MIN_DEG, CAMERA_FOV_MAX_DEG)
 			KEY_F:
 				_set_fisheye(not fisheye)
+			KEY_V:
+				_set_view((view + 1) % VIEW_COUNT)
+			KEY_P:
+				drone.set_paused(not drone.is_paused())
 			KEY_M:
 				muted = not muted
 				drone.set_sound_volume(0.0 if muted else 1.0)
 			KEY_ESCAPE:
-				get_tree().quit()
+				if Settings.from_menu:
+					get_tree().change_scene_to_file("res://menu.tscn")
+				else:
+					get_tree().quit()
 			_:
 				var number: int = event.keycode - KEY_1
 				if number >= 0 and number < spawns.size() and spawns.size() > 1:
-					current_spawn = number
-					key_throttle = 0.0
-					var at := spawns[number].global_transform.orthonormalized()
-					drone.respawn_at(at.origin, at.basis.get_euler().y)
+					_go_to_spawn(number)
 
 
 ## The fisheye lens: the world is drawn by a second camera into its own
 ## viewport, and a full-screen shader bends that picture onto the screen.
 func _set_fisheye(on: bool) -> void:
 	fisheye = on
+	_apply_lens()
+
+
+## The fisheye lens belongs to the on-board camera: outside views are flat.
+func _lens_on() -> bool:
+	return fisheye and view == VIEW_ON_BOARD
+
+
+func _apply_lens() -> void:
+	var on := _lens_on()
 	if on and fisheye_view == null:
 		var root := get_viewport()
 		fisheye_view = SubViewport.new()
@@ -220,7 +400,7 @@ func _set_fisheye(on: bool) -> void:
 
 ## Keep the fisheye camera and lens in step with the camera and the window.
 func _update_fisheye() -> void:
-	if not fisheye:
+	if not _lens_on():
 		return
 	var window := get_viewport().get_visible_rect().size
 	var size := Vector2i(window * FISHEYE_OVERSAMPLE)
@@ -240,6 +420,7 @@ func _tilt_camera(by_deg: float) -> void:
 
 func _update_hud() -> void:
 	var state := "DISARMED"
+	var paused := "PAUSED (P)\n" if drone.is_paused() else ""
 	if drone.is_armed():
 		state = "ARMED"
 		var idle := true
@@ -262,7 +443,7 @@ func _update_hud() -> void:
 	if spawns.size() > 1:
 		device += "  |  spawn %d of %d: %s (number keys)" % [current_spawn + 1, spawns.size(), String(spawns[current_spawn].name).trim_prefix("Spawn_").replace("_", " ")]
 	var battery := drone.get_battery()
-	hud.text = "%s\nthrottle %3d%%\nspeed %5.1f km/h\naltitude %5.1f m\nbattery %4.1f V  %3.0f A  %4.0f mAh used\ncamera tilt %d deg (J / K), field of view %d deg (H / L), %s (F)\n\n%s  |  FC: %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps" % [
+	hud.text = paused + "%s\nthrottle %3d%%\nspeed %5.1f km/h\naltitude %5.1f m\nbattery %4.1f V  %3.0f A  %4.0f mAh used" % [
 		state,
 		roundi(drone.get_sticks().x * 100.0),
 		drone.get_velocity().length() * 3.6,
@@ -270,11 +451,18 @@ func _update_hud() -> void:
 		battery.x,
 		battery.y,
 		battery.z,
+	]
+	hud_race.text = race.readout() if race else ""
+	var air := drone.get_wind()
+	var wind_text := "calm" if air.length() < 0.05 else "wind %d km/h from %03d" % [roundi(air.length() * 3.6), posmod(roundi(rad_to_deg(atan2(-air.x, air.z))), 360)]
+	hud_info.text = "camera tilt %d deg (J / K), field of view %d deg (H / L), %s (F), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, M sound, R reset, Esc quit" % [
 		roundi(camera.rotation_degrees.x),
 		roundi(camera.fov),
 		"fisheye lens" if fisheye else "flat lens",
+		VIEW_NAMES[view],
 		device,
 		fc,
+		wind_text,
 		loop.x,
 		drone.get_loop_scheduling(),
 		loop.y,

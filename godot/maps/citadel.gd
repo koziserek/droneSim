@@ -63,6 +63,23 @@ const KIND_COLORS := {
 
 ## Add the race lap (start arch and gates). On in `citadel_race.tscn`.
 @export var race_course := false
+## Photographed sky and surfaces instead of drawn ones. On in
+## `citadel_fancy.tscn`. The pictures are in `citadel/fancy/`, all from
+## polyhaven.com (CC0).
+@export var fancy := false
+
+const FANCY_DIR := "res://maps/citadel/fancy/"
+## The photographed skies, by time of day (see `daylight.gd`): the picture,
+## and where the sun is in it: degrees round from the middle of the picture,
+## and degrees above the horizon. Midday is the one the map starts with.
+const FANCY_SKIES := {
+	"morning": [FANCY_DIR + "sky_morning.hdr", 38.3, 8.1],
+	"noon": [FANCY_DIR + "sky_noon.hdr", 34.3, 48.0],
+	"golden": [FANCY_DIR + "sky_golden.hdr", 32.9, 12.7],
+	"dusk": [FANCY_DIR + "sky_dusk.hdr", 37.6, 2.1],
+}
+const FANCY_SUN_BEARING := 34.3
+const FANCY_SUN_ELEVATION := 48.0
 
 @onready var model: Node3D = $Model
 
@@ -72,6 +89,7 @@ var _wall_mats := {}
 var _roof_mat: ShaderMaterial
 var _rng := RandomNumberGenerator.new()
 var _gardens: Array[MeshInstance3D] = []
+var _means := {}
 
 
 func _ready() -> void:
@@ -80,6 +98,7 @@ func _ready() -> void:
 	_roof_mat = ShaderMaterial.new()
 	_roof_mat.shader = preload("res://maps/shaders/roof.gdshader")
 	_roof_mat.set_shader_parameter("noise_tex", _noise_tex)
+	_photograph(_roof_mat, "tile", "roof", 2.5)
 	_dressing = Node3D.new()
 	_dressing.name = "Dressing"
 	add_child(_dressing)
@@ -116,8 +135,37 @@ func _noise_texture(frequency: float, normal_map: bool) -> NoiseTexture2D:
 	return tex
 
 
+## In fancy mode, give `mat` the photographed surface `picture` (a name in
+## `citadel/fancy/`) for its set of uniforms `slot`. One repeat covers `size` m.
+func _photograph(mat: ShaderMaterial, slot: String, picture: String, size: float) -> void:
+	if not fancy:
+		return
+	var albedo: Texture2D = load(FANCY_DIR + picture + "_albedo.jpg")
+	mat.set_shader_parameter("fancy", true)
+	mat.set_shader_parameter(slot + "_albedo", albedo)
+	mat.set_shader_parameter(slot + "_normal", load(FANCY_DIR + picture + "_normal.jpg"))
+	mat.set_shader_parameter(slot + "_arm", load(FANCY_DIR + picture + "_arm.jpg"))
+	mat.set_shader_parameter(slot + "_size", size)
+	if not _means.has(picture):
+		# The picture's average colour, by halving it down to one pixel.
+		var image := albedo.get_image()
+		if image.is_compressed():
+			image.decompress()
+		image.clear_mipmaps()
+		while image.get_width() > 1 or image.get_height() > 1:
+			image.resize(maxi(image.get_width() / 2, 1), maxi(image.get_height() / 2, 1), Image.INTERPOLATE_BILINEAR)
+		var mean := image.get_pixel(0, 0).srgb_to_linear()
+		_means[picture] = Vector3(mean.r, mean.g, mean.b)
+	mat.set_shader_parameter(slot + "_mean", _means[picture])
+
+
 func _build_sky_and_light() -> void:
 	var to_sun := TO_SUN.normalized()
+	if fancy:
+		# The photographed sky's sun is higher; keep its compass bearing.
+		var level := Vector3(to_sun.x, 0.0, to_sun.z).normalized()
+		var up := deg_to_rad(FANCY_SUN_ELEVATION)
+		to_sun = level * cos(up) + Vector3.UP * sin(up)
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
 	sun.basis = Basis.looking_at(-to_sun)
@@ -134,6 +182,10 @@ func _build_sky_and_light() -> void:
 	sun.directional_shadow_split_2 = 0.13
 	sun.directional_shadow_split_3 = 0.4
 	sun.directional_shadow_blend_splits = true
+	if fancy:
+		sun.light_color = Color(1.0, 0.96, 0.90)
+		sun.light_energy = 3.2
+		sun.light_angular_distance = 0.5
 	add_child(sun)
 
 	var sky_mat := ShaderMaterial.new()
@@ -146,6 +198,11 @@ func _build_sky_and_light() -> void:
 	sky_mat.set_shader_parameter("cover", 0.58)
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
+	if fancy:
+		var panorama := PanoramaSkyMaterial.new()
+		panorama.panorama = load(FANCY_DIR + "sky_noon.hdr")
+		set_meta("skies", FANCY_SKIES)
+		sky.sky_material = panorama
 	sky.radiance_size = Sky.RADIANCE_SIZE_256
 
 	var env := Environment.new()
@@ -173,6 +230,16 @@ func _build_sky_and_light() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.05
 	env.adjustment_saturation = 1.08
+	if fancy:
+		# Turn the picture so its sun stands where the light comes from.
+		var bearing := atan2(to_sun.x, -to_sun.z)
+		env.sky_rotation = Vector3(0.0, bearing - deg_to_rad(FANCY_SUN_BEARING), 0.0)
+		env.ambient_light_energy = 0.8
+		env.tonemap_exposure = 0.82
+		env.fog_light_color = Color(0.50, 0.62, 0.80)
+		env.fog_density = 0.000028
+		env.fog_sun_scatter = 0.05
+		env.adjustment_saturation = 1.0
 	var world_env := WorldEnvironment.new()
 	world_env.name = "Environment"
 	world_env.environment = env
@@ -201,6 +268,10 @@ func _stone_mat(stone: Color, top: Color, block := Vector2(1.6, 0.8), slab := 1.
 	mat.set_shader_parameter("storey", STEP)
 	mat.set_shader_parameter("arcade", arcade)
 	mat.set_shader_parameter("band_every", band_every)
+	# Dark stone gets the slate wall, pale stone the limestone one.
+	_photograph(mat, "side", "wall2" if stone.get_luminance() < 0.3 else "wall", 4.0 if stone.get_luminance() < 0.3 else 3.0)
+	_photograph(mat, "top", "paving", 2.0)
+	_photograph(mat, "rock", "cliff", 2.7 * 3.0)
 	return mat
 
 
@@ -216,6 +287,7 @@ func _wall_mat(kind: String) -> ShaderMaterial:
 		for key in ["storey", "bay", "window", "arched"]:
 			if style.has(key):
 				mat.set_shader_parameter(key, style[key])
+		_photograph(mat, "face", "plaster", 2.0)
 		_wall_mats[kind] = mat
 	return _wall_mats[kind]
 
@@ -460,6 +532,7 @@ func _field_mat(crop: Color, rows: float, bare: float) -> ShaderMaterial:
 	mat.set_shader_parameter("crop", crop)
 	mat.set_shader_parameter("rows", rows)
 	mat.set_shader_parameter("bare", bare)
+	_photograph(mat, "ground", "grass", 2.0)
 	return mat
 
 
@@ -532,6 +605,7 @@ func _mountain_mat(snow_line: float) -> ShaderMaterial:
 	mat.shader = preload("res://maps/shaders/mountain.gdshader")
 	mat.set_shader_parameter("noise_tex", _noise_tex)
 	mat.set_shader_parameter("snow_line", snow_line)
+	_photograph(mat, "rock", "mountain", 55.0)
 	return mat
 
 
